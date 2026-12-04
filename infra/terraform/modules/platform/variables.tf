@@ -1,0 +1,93 @@
+variable "name" {
+  description = "Prefix for every resource, e.g. mmpms-staging."
+  type        = string
+}
+
+variable "environment" {
+  description = "staging or production. Production turns on Object Lock compliance mode and deletion protection."
+  type        = string
+  validation {
+    condition     = contains(["staging", "production"], var.environment)
+    error_message = "environment must be staging or production."
+  }
+}
+
+variable "vpc_cidr" {
+  type    = string
+  default = "10.40.0.0/16"
+}
+
+variable "azs" {
+  description = "Three availability zones: the first two run the app and database, the third only the etcd witness."
+  type        = list(string)
+  default     = ["ap-south-1a", "ap-south-1b", "ap-south-1c"]
+}
+
+variable "domain" {
+  description = "Hostnames served by the load balancer."
+  type = object({
+    api     = string
+    booking = string
+    pms     = string
+  })
+}
+
+variable "certificate_arn" {
+  description = "ACM certificate (in ap-south-1) covering the three hostnames."
+  type        = string
+}
+
+variable "images" {
+  description = "Container image URIs (with tags) for the backend, web and database images."
+  type = object({
+    backend  = string
+    web      = string
+    database = string
+  })
+}
+
+variable "app_instance_type" {
+  type    = string
+  default = "t4g.medium"
+}
+
+variable "app_instance_count" {
+  type    = number
+  default = 2
+}
+
+variable "db_instance_type" {
+  type    = string
+  default = "t4g.medium"
+}
+
+variable "db_volume_gb" {
+  type    = number
+  default = 100
+}
+
+variable "audit_retention_days" {
+  description = "How long sealed audit batches are locked. At least 180 days for CERT-In."
+  type        = number
+  default     = 365
+  validation {
+    condition     = var.audit_retention_days >= 180
+    error_message = "CERT-In requires at least 180 days."
+  }
+}
+
+variable "log_retention_days" {
+  type    = number
+  default = 180
+}
+
+variable "alert_email" {
+  description = "Where alarms are sent. Confirm the SNS subscription email after the first apply."
+  type        = string
+}
+
+variable "app_settings" {
+  description = "Non-secret MMPMS_ settings passed to the api and worker."
+  type        = map(string)
+  default     = {}
+}

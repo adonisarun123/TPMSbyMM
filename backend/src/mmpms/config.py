@@ -1,0 +1,102 @@
+from datetime import time
+from functools import lru_cache
+from typing import Annotated, Literal
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+
+class Settings(BaseSettings):
+    """All runtime settings. Every environment variable is prefixed MMPMS_."""
+
+    model_config = SettingsConfigDict(env_prefix="MMPMS_", env_file=".env", extra="ignore")
+
+    env: Literal["dev", "test", "staging", "production"] = "dev"
+    database_url: str = "postgresql+psycopg://mmpms:mmpms@localhost:55432/mmpms"
+
+    # Staff authentication
+    auth_mode: Literal["dev", "cognito"] = "dev"
+    dev_jwt_secret: str = "change-me-dev-only-secret-at-least-32-chars"  # noqa: S105 - development default, refused in production
+    cognito_region: str = "ap-south-1"
+    cognito_user_pool_id: str = ""
+    cognito_client_id: str = ""
+
+    # Signs patient booking sessions and hashes OTP codes.
+    app_secret: str = "change-me-app-secret-at-least-32-characters"  # noqa: S105 - development default, refused in production
+
+    # Queue and storage
+    queue_backend: Literal["memory", "aws"] = "memory"
+    jobs_queue_url: str = ""
+    aws_region: str = "ap-south-1"
+    aws_endpoint_url_sqs: str | None = None
+    aws_endpoint_url_s3: str | None = None
+    audit_bucket: str = "mmpms-audit-archive"
+
+    # Providers
+    whatsapp_provider: Literal["mock", "meta"] = "mock"
+    sms_provider: Literal["mock"] = "mock"
+    whatsapp_webhook_secret: str = "dev-whatsapp-webhook-secret"  # noqa: S105 - development default, refused in production
+    sms_webhook_secret: str = "dev-sms-webhook-secret"  # noqa: S105 - development default, refused in production
+    meta_phone_number_id: str = ""
+    meta_access_token: str = ""
+    meta_graph_version: str = "v21.0"
+
+    # Messaging rules. Times are in the hospital's time zone.
+    hospital_name: str = "City Hospital"
+    hospital_phone: str = "+911234567890"
+    meta_verify_token: str = "dev-meta-verify-token"  # noqa: S105 - development default, refused in production
+    timezone: str = "Asia/Kolkata"
+    send_window_start: time = time(9, 0)
+    send_window_end: time = time(20, 0)
+    sms_fallback_minutes: int = 15
+    reminder_offsets_hours: Annotated[list[int], NoDecode] = Field(default_factory=lambda: [24, 2])
+
+    # Patient OTP
+    otp_ttl_minutes: int = 10
+    otp_max_attempts: int = 5
+    otp_max_requests_per_10_min: int = 3
+    booking_session_minutes: int = 20
+
+    # Booking rules
+    booking_lead_minutes: int = 30
+    booking_horizon_days: int = 30
+
+    # Audit export
+    audit_export_batch_limit: int = 5000
+
+    cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:5173", "http://localhost:5174"])
+
+    @field_validator("cors_origins", "reminder_offsets_hours", mode="before")
+    @classmethod
+    def _split_csv(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [item.strip() for item in value.split(",") if item.strip()]
+        return value
+
+    @field_validator("dev_jwt_secret", "app_secret")
+    @classmethod
+    def _long_secret(cls, value: str) -> str:
+        if len(value) < 32:
+            raise ValueError("secrets must be at least 32 characters")
+        return value
+
+    @model_validator(mode="after")
+    def _no_dev_secrets_outside_dev(self) -> "Settings":
+        if self.env in ("staging", "production"):
+            # dev_jwt_secret is not checked: development tokens are never accepted outside dev.
+            for name in ("app_secret", "whatsapp_webhook_secret", "sms_webhook_secret", "meta_verify_token"):
+                value = getattr(self, name)
+                if value.startswith(("change-me", "dev-")):
+                    raise ValueError(f"MMPMS_{name.upper()} must be set to a real secret in {self.env}")
+            if self.auth_mode != "cognito":
+                raise ValueError("staff sign-in must use Cognito outside development")
+        return self
+
+    @property
+    def is_dev(self) -> bool:
+        return self.env in ("dev", "test")
+
+
+@lru_cache
+def get_settings() -> Settings:
+    return Settings()

@@ -1,0 +1,18 @@
+# Copy to staging.tfvars and fill in. Do not commit the real file.
+domain = {
+  api     = "api.staging.example-hospital.in"
+  booking = "book.staging.example-hospital.in"
+  pms     = "pms.staging.example-hospital.in"
+}
+certificate_arn = "arn:aws:acm:ap-south-1:123456789012:certificate/REPLACE"
+images = {
+  backend  = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/mmpms-backend:REPLACE_WITH_GIT_SHA"
+  web      = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/mmpms-web:REPLACE_WITH_GIT_SHA"
+  database = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/mmpms-database:REPLACE_WITH_GIT_SHA"
+}
+alert_email = "ops@example-hospital.in"
+app_settings = {
+  MMPMS_HOSPITAL_NAME     = "City Hospital"
+  MMPMS_HOSPITAL_PHONE    = "+911234567890"
+  MMPMS_WHATSAPP_PROVIDER = "mock" # "meta" once the WhatsApp account is live
+}

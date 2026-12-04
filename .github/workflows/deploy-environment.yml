@@ -1,0 +1,60 @@
+name: Deploy one environment
+
+# Called by deploy.yml, once for staging and then, after approval, for production.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04-arm
+    environment: ${{ inputs.environment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Build the web image for this environment
+        # The static apps get their API and sign-in addresses at build time.
+        run: |
+          docker build -t "${{ vars.ECR_REGISTRY }}/mmpms-web:${{ inputs.environment }}-${{ github.sha }}" \
+            --build-arg VITE_API_URL=${{ vars.API_URL }} \
+            --build-arg VITE_COGNITO_DOMAIN=${{ vars.COGNITO_DOMAIN }} \
+            --build-arg VITE_COGNITO_CLIENT_ID=${{ vars.COGNITO_CLIENT_ID }} frontend
+          docker push "${{ vars.ECR_REGISTRY }}/mmpms-web:${{ inputs.environment }}-${{ github.sha }}"
+      - name: Run database migrations
+        env:
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+        run: |
+          family="$CLUSTER-migrate"
+          arn=$(scripts/register-task.sh "$family" "${{ vars.ECR_REGISTRY }}/mmpms-backend:${{ github.sha }}")
+          task=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$arn" --launch-type EC2 \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task"
+          code=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" --query 'tasks[0].containers[0].exitCode' --output text)
+          [ "$code" = "0" ] || { echo "migration failed with exit code $code"; exit 1; }
+      - name: Roll out api, worker and web
+        env:
+          CLUSTER: ${{ vars.ECS_CLUSTER }}
+        run: |
+          for service in api worker; do
+            arn=$(scripts/register-task.sh "$CLUSTER-$service" "${{ vars.ECR_REGISTRY }}/mmpms-backend:${{ github.sha }}")
+            aws ecs update-service --cluster "$CLUSTER" --service "$service" --task-definition "$arn" >/dev/null
+          done
+          arn=$(scripts/register-task.sh "$CLUSTER-web" "${{ vars.ECR_REGISTRY }}/mmpms-web:${{ inputs.environment }}-${{ github.sha }}")
+          aws ecs update-service --cluster "$CLUSTER" --service web --task-definition "$arn" >/dev/null
+          # The circuit breaker rolls back automatically if new tasks fail their health checks.
+          aws ecs wait services-stable --cluster "$CLUSTER" --services api worker web
+      - name: Smoke test
+        run: |
+          curl -fsS "${{ vars.API_URL }}/health/ready"
+          curl -fsS "${{ vars.API_URL }}/public/departments" >/dev/null

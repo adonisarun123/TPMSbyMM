@@ -1,0 +1,241 @@
+import uuid
+from datetime import date, datetime
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict, Field
+
+Language = Literal["en", "hi"]
+Sex = Literal["female", "male", "other", "unknown"]
+Channel = Literal["whatsapp", "sms", "voice", "email"]
+Purpose = Literal["appointment_reminders", "service_updates", "marketing"]
+ConsentAction = Literal["granted", "withdrawn"]
+
+
+class Out(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ------------------------------------------------------------------ public booking
+class DepartmentOut(Out):
+    id: uuid.UUID
+    name: str
+
+
+class DoctorOut(Out):
+    id: uuid.UUID
+    full_name: str
+    department_id: uuid.UUID
+
+
+class SlotOut(BaseModel):
+    starts_at: datetime
+    local_time: str
+
+
+class OtpRequestIn(BaseModel):
+    phone: str = Field(min_length=6, max_length=20)
+    purpose: Literal["booking", "manage"] = "booking"
+    language: Language = "en"
+
+
+class OtpRequestOut(BaseModel):
+    challenge_id: uuid.UUID
+    expires_in_seconds: int
+    dev_code: str | None = None  # only in development, so the flow can be tried without a phone
+
+
+class OtpVerifyIn(BaseModel):
+    challenge_id: uuid.UUID
+    code: str = Field(min_length=4, max_length=8)
+
+
+class OtpVerifyOut(BaseModel):
+    token: str
+    expires_in_seconds: int
+    phone_masked: str
+
+
+class PatientIn(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    date_of_birth: date
+    sex: Sex = "unknown"
+    preferred_language: Language = "en"
+
+
+class ReminderConsentIn(BaseModel):
+    whatsapp: bool = False
+    sms: bool = False
+
+
+class PublicBookingIn(BaseModel):
+    doctor_id: uuid.UUID
+    starts_at: datetime
+    patient: PatientIn
+    booking_for: Literal["self", "child", "family"] = "self"
+    consent: ReminderConsentIn
+    notice_version: str = Field(min_length=1, max_length=40)
+
+
+class PublicAppointmentOut(BaseModel):
+    id: uuid.UUID
+    reference: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    doctor_name: str
+    department_name: str
+    patient_first_name: str
+
+
+class ConsentChangeIn(BaseModel):
+    channel: Channel
+    purpose: Purpose
+    action: ConsentAction
+
+
+class ConsentStateOut(BaseModel):
+    channel: str
+    purpose: str
+    action: str
+
+
+# ------------------------------------------------------------------ staff
+class MeOut(BaseModel):
+    id: uuid.UUID
+    email: str
+    full_name: str
+    role: str
+    branch_id: uuid.UUID | None
+
+
+class PatientSummaryOut(BaseModel):
+    id: uuid.UUID
+    mrn: str
+    full_name: str
+    date_of_birth: date | None
+    phones_masked: list[str]
+
+
+class PatientCreateIn(PatientIn):
+    phone: str = Field(min_length=6, max_length=20)
+    relation: Literal["self", "guardian", "family", "caretaker"] = "self"
+
+
+class ContactConsentOut(BaseModel):
+    channel: str
+    purpose: str
+    action: str
+
+
+class ContactOut(BaseModel):
+    contact_point_id: uuid.UUID
+    phone_masked: str
+    relation: str
+    is_primary: bool
+    verified: bool
+    consents: list[ContactConsentOut]
+
+
+class PatientDetailOut(BaseModel):
+    id: uuid.UUID
+    mrn: str
+    full_name: str
+    date_of_birth: date | None
+    sex: str
+    preferred_language: str
+    contacts: list[ContactOut]
+
+
+class TimelineItemOut(BaseModel):
+    at: datetime
+    kind: Literal["appointment", "message", "consent", "call_task"]
+    summary: str
+    details: dict[str, Any] = {}
+
+
+class StaffConsentIn(BaseModel):
+    contact_point_id: uuid.UUID
+    channel: Channel
+    purpose: Purpose
+    action: ConsentAction
+    source: Literal["phone", "desk"]
+    given_by: Literal["self", "guardian"] = "self"
+
+
+class AppointmentOut(BaseModel):
+    id: uuid.UUID
+    patient_id: uuid.UUID
+    patient_name: str
+    mrn: str
+    doctor_id: uuid.UUID
+    doctor_name: str
+    department_name: str
+    starts_at: datetime
+    ends_at: datetime
+    status: str
+    source: str
+    contact_point_id: uuid.UUID
+    contact_masked: str
+
+
+class StaffBookingIn(BaseModel):
+    patient_id: uuid.UUID
+    contact_point_id: uuid.UUID
+    doctor_id: uuid.UUID
+    starts_at: datetime
+
+
+class CancelIn(BaseModel):
+    reason: str = Field(min_length=2, max_length=200)
+
+
+class RescheduleIn(BaseModel):
+    starts_at: datetime
+
+
+class CallTaskOut(BaseModel):
+    id: uuid.UUID
+    reason: str
+    status: str
+    created_at: datetime
+    patient_id: uuid.UUID
+    patient_name: str
+    mrn: str
+    appointment: AppointmentOut | None
+
+
+class InboxItemOut(BaseModel):
+    message_id: uuid.UUID
+    received_at: datetime
+    text: str | None
+    button_payload: str | None
+    phone_masked: str
+    patient_id: uuid.UUID | None
+    patient_name: str | None
+    appointment_id: uuid.UUID | None
+    reply_window_open: bool
+
+
+class ReplyIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+class AuditEntryOut(Out):
+    id: int
+    occurred_at: datetime
+    actor_type: str
+    actor_id: str | None
+    action: str
+    entity_type: str | None
+    entity_id: str | None
+    patient_id: uuid.UUID | None
+    ip: str | None
+    details: dict[str, Any]
+
+
+class StaffOut(Out):
+    id: uuid.UUID
+    email: str
+    full_name: str
+    role: str
+    is_active: bool

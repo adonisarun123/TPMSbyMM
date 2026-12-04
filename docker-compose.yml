@@ -1,0 +1,65 @@
+# Local development stack.
+#   docker compose up -d                 -> PostgreSQL, SQS (ElasticMQ) and S3 (S3Mock)
+#   docker compose --profile app up -d   -> also runs the api, worker and local scheduler
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: mmpms
+      POSTGRES_PASSWORD: mmpms
+      POSTGRES_DB: mmpms
+    ports:
+      - "55432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/dev/postgres-init.sql:/docker-entrypoint-initdb.d/10-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mmpms -d mmpms"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  sqs:
+    image: softwaremill/elasticmq-native:1.6.11
+    ports:
+      - "9324:9324"
+    volumes:
+      - ./backend/dev/elasticmq.conf:/opt/elasticmq.conf:ro
+
+  s3:
+    image: adobe/s3mock:3.12.0
+    environment:
+      initialBuckets: mmpms-audit-archive,mmpms-recordings
+    ports:
+      - "9090:9090"
+
+  api:
+    profiles: ["app"]
+    build: ./backend
+    command: ["uvicorn", "mmpms.api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    env_file: ./backend/.env.docker
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  worker:
+    profiles: ["app"]
+    build: ./backend
+    command: ["python", "-m", "mmpms.worker.main"]
+    env_file: ./backend/.env.docker
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  scheduler:
+    profiles: ["app"]
+    build: ./backend
+    command: ["python", "-m", "mmpms.worker.local_scheduler"]
+    env_file: ./backend/.env.docker
+    depends_on:
+      - sqs
+
+volumes:
+  pgdata:

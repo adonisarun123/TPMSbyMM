@@ -1,0 +1,52 @@
+# Settings that apply to the whole cluster. Node-specific values (names, addresses, passwords)
+# come from PATRONI_* environment variables, which Patroni reads on top of this file.
+bootstrap:
+  dcs:
+    ttl: 30
+    loop_wait: 10
+    retry_timeout: 10
+    maximum_lag_on_failover: 1048576
+    # Commits wait for the standby, so a failover loses no committed data while both nodes are up.
+    # If the standby is down, Patroni falls back to asynchronous so writes don't stop.
+    synchronous_mode: true
+    synchronous_mode_strict: false
+    postgresql:
+      use_pg_rewind: true
+      parameters:
+        wal_level: replica
+        hot_standby: "on"
+        max_connections: 200
+        max_wal_senders: 10
+        max_replication_slots: 10
+        wal_keep_size: 1GB
+        archive_mode: "on"
+        archive_timeout: 60
+        archive_command: "pgbackrest --stanza=main archive-push %p"
+        shared_buffers: 1GB
+        effective_cache_size: 2GB
+        password_encryption: scram-sha-256
+        log_min_duration_statement: 1000
+  initdb:
+    - encoding: UTF8
+    - data-checksums
+  post_bootstrap: /usr/local/bin/post-bootstrap.sh
+
+postgresql:
+  data_dir: /var/lib/postgresql/data/pgdata
+  pgpass: /tmp/pgpass
+  authentication:
+    superuser:
+      username: postgres
+    replication:
+      username: replicator
+  create_replica_methods:
+    - basebackup
+  pg_hba:
+    - local all all trust
+    - host replication replicator 10.0.0.0/8 scram-sha-256
+    - host all all 10.0.0.0/8 scram-sha-256
+  parameters:
+    unix_socket_directories: /var/run/postgresql
+
+restapi:
+  listen: 0.0.0.0:8008

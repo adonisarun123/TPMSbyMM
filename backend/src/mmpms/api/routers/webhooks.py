@@ -1,0 +1,66 @@
+"""Provider webhooks. Verify the signature, store each event once, queue it, answer 200 fast.
+
+All real work happens in the worker, so a slow database never makes a provider retry.
+"""
+
+import json
+import logging
+
+from fastapi import APIRouter, Request
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import PlainTextResponse
+
+from mmpms.config import get_settings
+from mmpms.db import session_scope
+from mmpms.errors import BadRequest, Forbidden, Unauthorized
+from mmpms.infra import get_queue
+from mmpms.providers import get_sms, get_whatsapp
+from mmpms.providers.base import InboundEvent, StatusEvent
+from mmpms.services import messaging
+
+log = logging.getLogger(__name__)
+router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+
+def store_and_queue(provider: str, events: list[StatusEvent | InboundEvent]) -> int:
+    with session_scope() as session:
+        ids = messaging.store_events(session, provider, events)
+    # Queued after commit. If this send fails, the worker's sweep picks the event up anyway.
+    queue = get_queue()
+    for event_id in ids:
+        queue.send({"type": "webhook_event", "id": event_id})
+    return len(ids)
+
+
+async def _receive(request: Request, provider_name: str, verify, parse) -> dict[str, int]:
+    body = await request.body()
+    if not verify(body, request.headers):
+        log.warning("rejected %s webhook with a bad signature", provider_name)
+        raise Unauthorized("bad signature")
+    try:
+        payload = json.loads(body)
+    except ValueError as exc:
+        raise BadRequest("body is not JSON") from exc
+    stored = await run_in_threadpool(store_and_queue, provider_name, parse(payload))
+    return {"stored": stored}
+
+
+@router.post("/whatsapp")
+async def whatsapp(request: Request) -> dict[str, int]:
+    provider = get_whatsapp()
+    return await _receive(request, provider.name, provider.verify_signature, provider.parse_webhook)
+
+
+@router.get("/whatsapp", response_class=PlainTextResponse)
+def whatsapp_verify(request: Request) -> str:
+    """Meta's one-time subscription check."""
+    params = request.query_params
+    if params.get("hub.mode") == "subscribe" and params.get("hub.verify_token") == get_settings().meta_verify_token:
+        return params.get("hub.challenge", "")
+    raise Forbidden("verification failed")
+
+
+@router.post("/sms")
+async def sms(request: Request) -> dict[str, int]:
+    provider = get_sms()
+    return await _receive(request, provider.name, provider.verify_signature, provider.parse_webhook)

@@ -1,0 +1,86 @@
+import { useEffect, useState } from "react";
+import { Navigate, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
+import { api, errorText, Me, Role } from "./api";
+import { AUTH_MODE, finishCognitoLogin, onTokenChange, getToken, signOut } from "./auth";
+import Login from "./pages/Login";
+import Appointments from "./pages/Appointments";
+import Patients from "./pages/Patients";
+import PatientDetail from "./pages/PatientDetail";
+import CallList from "./pages/CallList";
+import Inbox from "./pages/Inbox";
+import Audit from "./pages/Audit";
+import Staff from "./pages/Staff";
+
+// Mirrors backend/src/mmpms/roles.py. The server enforces these; the menu only hides what can't be used.
+const VIEW_PATIENTS: Role[] = ["SUPERVISOR", "AGENT", "FRONT_DESK", "DOCTOR"];
+const CALL_LIST: Role[] = ["SUPERVISOR", "AGENT", "FRONT_DESK"];
+const INBOX: Role[] = ["SUPERVISOR", "AGENT"];
+
+const NAV: { to: string; label: string; roles: Role[] }[] = [
+  { to: "/appointments", label: "Appointments", roles: VIEW_PATIENTS },
+  { to: "/patients", label: "Patients", roles: VIEW_PATIENTS },
+  { to: "/calls", label: "Call list", roles: CALL_LIST },
+  { to: "/inbox", label: "WhatsApp inbox", roles: INBOX },
+  { to: "/audit", label: "Audit log", roles: ["AUDITOR"] },
+  { to: "/staff", label: "Staff", roles: ["ADMIN"] },
+];
+
+const ROLE_NAMES: Record<Role, string> = {
+  ADMIN: "Admin", SUPERVISOR: "Supervisor", AGENT: "Agent", FRONT_DESK: "Front desk", DOCTOR: "Doctor", AUDITOR: "Auditor",
+};
+
+export default function App() {
+  const [me, setMe] = useState<Me | null>(null);
+  const [error, setError] = useState<string>();
+  const location = useLocation();
+  const navigate = useNavigate();
+
+  useEffect(() => onTokenChange(() => {
+    if (!getToken()) setMe(null);
+    else api.me().then(setMe).catch((e) => setError(errorText(e)));
+  }), []);
+
+  useEffect(() => {
+    if (location.pathname === "/auth/callback" && AUTH_MODE === "cognito") {
+      finishCognitoLogin(location.search).then(() => navigate("/", { replace: true })).catch((e) => setError(errorText(e)));
+    }
+  }, [location.pathname, location.search, navigate]);
+
+  if (!me) return <Login error={error} />;
+
+  const allowed = NAV.filter((item) => item.roles.includes(me.role));
+  const home = allowed[0]?.to ?? "/appointments";
+  const can = (roles: Role[]) => roles.includes(me.role);
+
+  return (
+    <div className="shell">
+      <aside className="side">
+        <div className="brand"><span className="mark" aria-hidden="true">+</span>PMS</div>
+        <nav aria-label="Main">
+          {allowed.map((item) => (
+            <NavLink key={item.to} to={item.to} className={({ isActive }) => (isActive ? "nav on" : "nav")}>{item.label}</NavLink>
+          ))}
+        </nav>
+        <div className="who">
+          <strong>{me.full_name}</strong>
+          <span>{ROLE_NAMES[me.role]}</span>
+          <button className="link" onClick={signOut}>Sign out</button>
+        </div>
+      </aside>
+      <main className="content">
+        <Routes>
+          <Route path="/" element={<Navigate to={home} replace />} />
+          <Route path="/auth/callback" element={<Navigate to={home} replace />} />
+          {can(VIEW_PATIENTS) && <Route path="/appointments" element={<Appointments canManage={can(CALL_LIST)} />} />}
+          {can(VIEW_PATIENTS) && <Route path="/patients" element={<Patients canCreate={can(CALL_LIST)} />} />}
+          {can(VIEW_PATIENTS) && <Route path="/patients/:id" element={<PatientDetail canManage={can(CALL_LIST)} />} />}
+          {can(CALL_LIST) && <Route path="/calls" element={<CallList />} />}
+          {can(INBOX) && <Route path="/inbox" element={<Inbox />} />}
+          {can(["AUDITOR"]) && <Route path="/audit" element={<Audit />} />}
+          {can(["ADMIN"]) && <Route path="/staff" element={<Staff />} />}
+          <Route path="*" element={<Navigate to={home} replace />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}

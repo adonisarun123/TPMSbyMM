@@ -1,0 +1,81 @@
+#!/bin/bash
+# Database node bootstrap (Terraform template). Runs once on first boot.
+# Bash variables are written as $NAME (without braces) so Terraform leaves them alone.
+set -euo pipefail
+exec > >(tee -a /var/log/mmpms-db-bootstrap.log) 2>&1
+
+dnf install -y docker jq
+systemctl enable --now docker
+
+# ------------------------------------------------------------------ etcd (all three nodes)
+mkdir -p /var/lib/etcd
+docker run -d --name etcd --restart unless-stopped --network host \
+  --log-driver awslogs --log-opt awslogs-region=${region} --log-opt awslogs-group=${log_group} --log-opt awslogs-stream=${node_name}-etcd \
+  -v /var/lib/etcd:/etcd-data ${etcd_image} \
+  /usr/local/bin/etcd --name ${node_name} --data-dir /etcd-data \
+  --listen-peer-urls http://${ip}:2380 --initial-advertise-peer-urls http://${ip}:2380 \
+  --listen-client-urls http://${ip}:2379,http://127.0.0.1:2379 --advertise-client-urls http://${ip}:2379 \
+  --initial-cluster ${etcd_peers} --initial-cluster-state new --initial-cluster-token ${cluster}
+
+%{ if role == "witness" ~}
+echo "witness node: etcd only"
+exit 0
+%{ endif ~}
+
+# ------------------------------------------------------------------ data volume
+DEVICE=/dev/disk/by-id/nvme-Amazon_Elastic_Block_Store_${volume_id}
+for _ in $(seq 1 60); do [ -e "$DEVICE" ] && break; sleep 5; done
+[ -e "$DEVICE" ] || { echo "data volume never appeared"; exit 1; }
+if ! blkid "$DEVICE" >/dev/null 2>&1; then mkfs.xfs "$DEVICE"; fi
+mkdir -p /var/lib/pg
+echo "$DEVICE /var/lib/pg xfs defaults,nofail,noatime 0 2" >> /etc/fstab
+mount -a
+chown 999:999 /var/lib/pg   # the postgres user inside the image
+
+# ------------------------------------------------------------------ secrets and image
+SECRETS=$(aws secretsmanager get-secret-value --region ${region} --secret-id ${secret_arn} --query SecretString --output text)
+aws ecr get-login-password --region ${region} | docker login --username AWS --password-stdin ${ecr_registry}
+
+cat > /etc/mmpms-db.env <<ENV
+PATRONI_NAME=${node_name}
+PATRONI_SCOPE=${cluster}
+PATRONI_ETCD3_HOSTS=${etcd_hosts}
+PATRONI_RESTAPI_LISTEN=0.0.0.0:8008
+PATRONI_RESTAPI_CONNECT_ADDRESS=${ip}:8008
+PATRONI_POSTGRESQL_LISTEN=0.0.0.0:5432
+PATRONI_POSTGRESQL_CONNECT_ADDRESS=${ip}:5432
+PATRONI_SUPERUSER_USERNAME=postgres
+PATRONI_SUPERUSER_PASSWORD=$(echo "$SECRETS" | jq -r .superuser)
+PATRONI_REPLICATION_USERNAME=replicator
+PATRONI_REPLICATION_PASSWORD=$(echo "$SECRETS" | jq -r .replication)
+MMPMS_OWNER_PASSWORD=$(echo "$SECRETS" | jq -r .owner)
+MMPMS_APP_PASSWORD=$(echo "$SECRETS" | jq -r .app)
+BACKUP_BUCKET=${backup_bucket}
+AWS_REGION=${region}
+ENV
+chmod 600 /etc/mmpms-db.env
+
+docker run -d --name patroni --restart unless-stopped --network host --shm-size 256m \
+  --log-driver awslogs --log-opt awslogs-region=${region} --log-opt awslogs-group=${log_group} --log-opt awslogs-stream=${node_name}-patroni \
+  --env-file /etc/mmpms-db.env -v /var/lib/pg:/var/lib/postgresql/data ${db_image}
+
+# ------------------------------------------------------------------ nightly full backup (primary only)
+cat > /etc/systemd/system/mmpms-backup.service <<UNIT
+[Unit]
+Description=pgBackRest full backup when this node is the primary
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/docker exec patroni /usr/local/bin/backup-if-primary.sh
+UNIT
+cat > /etc/systemd/system/mmpms-backup.timer <<UNIT
+[Unit]
+Description=Nightly database backup
+[Timer]
+OnCalendar=*-*-* 20:30:00 UTC
+Persistent=true
+[Install]
+WantedBy=timers.target
+UNIT
+systemctl daemon-reload
+systemctl enable --now mmpms-backup.timer
+echo "database node ${node_name} started"

@@ -1,0 +1,55 @@
+name: Deploy
+
+# Builds the images once (linux/arm64, tagged with the commit SHA), deploys to staging, runs smoke
+# tests, then waits for a named approver before production. GitHub holds no AWS keys: each
+# environment has an IAM role that trusts this repository through OIDC.
+#
+# Repository variables to set per GitHub environment (staging, production):
+#   AWS_DEPLOY_ROLE_ARN, ECR_REGISTRY, ECS_CLUSTER, APP_SUBNETS (comma-separated),
+#   APP_SECURITY_GROUP, API_URL, COGNITO_DOMAIN, COGNITO_CLIENT_ID
+# The production environment must have "required reviewers" turned on.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm # native ARM64, no emulation
+    environment: staging
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ap-south-1
+      - uses: aws-actions/amazon-ecr-login@v2
+      - name: Build and push backend and database images
+        run: |
+          for image in backend database; do
+            context=$([ "$image" = backend ] && echo backend || echo infra/database)
+            docker build -t "${{ vars.ECR_REGISTRY }}/mmpms-$image:${{ github.sha }}" "$context"
+            docker push "${{ vars.ECR_REGISTRY }}/mmpms-$image:${{ github.sha }}"
+          done
+
+  staging:
+    needs: build
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: staging
+
+  production:
+    # Waits for the required reviewer on the production environment.
+    needs: staging
+    uses: ./.github/workflows/deploy-environment.yml
+    with:
+      environment: production
