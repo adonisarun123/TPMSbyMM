@@ -213,3 +213,26 @@ def test_each_sign_in_is_audited_once(client):
 
 def test_doctor_id_helper_still_resolves():
     assert doctor_id("Dr. Asha Rao")
+
+
+def test_staff_are_relinked_to_a_new_sign_in_pool():
+    """After a disaster-recovery rebuild the restored staff rows point at the old region's users."""
+    from mmpms.services.identity import DevIdentity
+    from mmpms.tools.sync_staff import sync_staff
+
+    new_pool = DevIdentity()
+    new_pool.users["agent@mmpms.local"] = "sub-already-in-new-pool"  # one person was created there by hand
+    with session_scope() as session:
+        session.scalars(select(StaffUser).where(StaffUser.email == "auditor@mmpms.local")).one().is_active = False
+    with session_scope() as session:
+        report = sync_staff(session, new_pool)
+    with session_scope() as session:
+        active = session.scalar(select(func.count()).select_from(StaffUser).where(StaffUser.is_active.is_(True)))
+        assert (report.created, report.relinked, report.unchanged) == (active - 1, 1, 0)
+        agent = session.scalars(select(StaffUser).where(StaffUser.email == "agent@mmpms.local")).one()
+        assert agent.external_sub == "sub-already-in-new-pool"
+        assert ("group:AGENT", "agent@mmpms.local") in new_pool.actions
+        assert "auditor@mmpms.local" not in new_pool.users  # disabled staff are not recreated
+    with session_scope() as session:
+        again = sync_staff(session, new_pool)
+    assert (again.created, again.relinked) == (0, 0)

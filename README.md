@@ -104,6 +104,9 @@ cd frontend\pms-web; npm install; npm run dev
 cd backend; .venv\Scripts\python -m pytest
 ```
 
+CI also fails on any known vulnerability in Python dependencies (`pip-audit`) or a high-severity one
+in npm dependencies (`npm audit`); both were clean when this was written.
+
 The tests use the real PostgreSQL from `docker compose` (database `mmpms_test`), with a fixed
 clock, in-memory queue and mock providers. They cover booking and double-booking, OTP limits,
 shared phones, reminder timing, WhatsApp-to-SMS fallback, button replies, STOP, webhook

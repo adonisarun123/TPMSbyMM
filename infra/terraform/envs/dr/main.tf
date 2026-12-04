@@ -61,16 +61,17 @@ module "platform" {
   audit_retention_days = var.audit_retention_days
   app_settings         = var.app_settings
 
-  database_restore = {
-    enabled     = true
-    bucket      = var.production_backup_copy.bucket
-    kms_key_arn = var.production_backup_copy.kms_key_arn
+  restore_from = {
+    enabled      = true
+    data_bucket  = var.production_copies.data_bucket
+    audit_bucket = var.production_copies.audit_bucket
+    kms_key_arn  = var.production_copies.kms_key_arn
   }
 }
 
-variable "production_backup_copy" {
-  description = "Production's dr_copies output: the Hyderabad copy of its backups and the key they're encrypted with."
-  type        = object({ bucket = string, kms_key_arn = string })
+variable "production_copies" {
+  description = "Production's dr_copies output: the Hyderabad copies of its backups and audit archive, and their key."
+  type        = object({ data_bucket = string, audit_bucket = string, kms_key_arn = string })
 }
 variable "domain" {
   type = object({ api = string, booking = string, pms = string })

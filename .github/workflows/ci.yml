@@ -35,6 +35,8 @@ jobs:
           cache: pip
       - run: pip install -e ".[dev]"
       - run: ruff check src tests migrations
+      - name: Known vulnerabilities in Python dependencies
+        run: pip-audit --skip-editable
       - run: pytest -p no:warnings
 
   frontend:
@@ -53,6 +55,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/${{ matrix.app }}/package-lock.json
       - run: npm ci --no-audit --no-fund
+      - name: Known vulnerabilities in npm dependencies
+        run: npm audit --audit-level=high
       - run: npm run build
 
   terraform:

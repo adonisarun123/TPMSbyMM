@@ -69,9 +69,9 @@ resource "aws_iam_role_policy_attachment" "db" {
 locals {
   # Normally backups go to this environment's data bucket. A recovery environment restores from, and
   # keeps archiving to, the copied backups it was given instead.
-  backup_bucket_name = var.database_restore.enabled ? var.database_restore.bucket : aws_s3_bucket.data.bucket
+  backup_bucket_name = var.restore_from.enabled ? var.restore_from.data_bucket : aws_s3_bucket.data.bucket
   backup_bucket_arn  = "arn:aws:s3:::${local.backup_bucket_name}"
-  backup_kms_keys    = var.database_restore.enabled ? [aws_kms_key.data.arn, var.database_restore.kms_key_arn] : [aws_kms_key.data.arn]
+  backup_kms_keys    = var.restore_from.enabled ? [aws_kms_key.data.arn, var.restore_from.kms_key_arn] : [aws_kms_key.data.arn]
 }
 
 resource "aws_iam_role_policy" "db" {
@@ -135,7 +135,7 @@ resource "aws_instance" "db" {
     region        = data.aws_region.current.name
     secret_arn    = aws_secretsmanager_secret.db.arn
     backup_bucket = local.backup_bucket_name
-    restore       = var.database_restore.enabled
+    restore       = var.restore_from.enabled
     volume_id     = count.index < 2 ? replace(aws_ebs_volume.db[count.index].id, "-", "") : ""
     log_group     = aws_cloudwatch_log_group.service["database"].name
     ecr_registry  = split("/", var.images.database)[0]

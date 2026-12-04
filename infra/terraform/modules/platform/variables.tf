@@ -92,18 +92,20 @@ variable "app_settings" {
   default     = {}
 }
 
-variable "database_restore" {
+variable "restore_from" {
   description = <<-EOT
-    Disaster recovery only. When enabled, the database is built from another environment's copied
-    backups (bucket and the KMS key they're encrypted with) instead of starting empty, and keeps
-    archiving to that bucket.
+    Disaster recovery only. When enabled, this environment carries on from another environment's
+    Hyderabad copies: the database is built from its backups (and keeps archiving there), and audit
+    batches keep being sealed into, and checked against, its copied audit archive, so the hash chain
+    continues unbroken. kms_key_arn is the key those copies are encrypted with.
   EOT
   type = object({
-    enabled     = bool
-    bucket      = string
-    kms_key_arn = string
+    enabled      = bool
+    data_bucket  = string
+    audit_bucket = string
+    kms_key_arn  = string
   })
-  default = { enabled = false, bucket = "", kms_key_arn = "" }
+  default = { enabled = false, data_bucket = "", audit_bucket = "", kms_key_arn = "" }
 }
 
 variable "telephony_webhook_cidrs" {

@@ -43,7 +43,8 @@ output "database_ips" {
 output "dr_copies" {
   description = "Where this environment's backups are copied in Hyderabad. A recovery environment restores from these."
   value = {
-    data_bucket = aws_s3_bucket.dr["data"].bucket
-    kms_key_arn = aws_kms_key.dr.arn
+    data_bucket  = aws_s3_bucket.dr["data"].bucket
+    audit_bucket = aws_s3_bucket.dr["audit"].bucket
+    kms_key_arn  = aws_kms_key.dr.arn
   }
 }

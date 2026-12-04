@@ -22,6 +22,11 @@ class IdentityAdmin(Protocol):
     def disable(self, email: str) -> None: ...
     def enable(self, email: str) -> None: ...
     def reset_mfa(self, email: str) -> None: ...
+    def find_user(self, email: str) -> str | None: ...  # the user's "sub", if they exist in this pool
+    def ensure_group(self, email: str, role: str) -> None: ...  # exactly one role group
+
+
+ROLE_GROUPS = ("ADMIN", "SUPERVISOR", "AGENT", "FRONT_DESK", "DOCTOR", "AUDITOR")
 
 
 class DevIdentity:
@@ -29,10 +34,18 @@ class DevIdentity:
 
     def __init__(self) -> None:
         self.actions: list[tuple[str, str]] = []
+        self.users: dict[str, str] = {}
 
     def create_user(self, email: str, full_name: str, role: str) -> str:
         self.actions.append(("create", email))
-        return f"dev-{uuid.uuid4()}"
+        self.users[email] = f"dev-{uuid.uuid4()}"
+        return self.users[email]
+
+    def find_user(self, email: str) -> str | None:
+        return self.users.get(email)
+
+    def ensure_group(self, email: str, role: str) -> None:
+        self.actions.append((f"group:{role}", email))
 
     def change_role(self, email: str, old_role: str, new_role: str) -> None:
         self.actions.append((f"role:{old_role}->{new_role}", email))
@@ -75,6 +88,22 @@ class CognitoIdentity:
 
     def enable(self, email: str) -> None:
         self._client.admin_enable_user(UserPoolId=self._pool, Username=email)
+
+    def find_user(self, email: str) -> str | None:
+        if '"' in email:
+            raise ValueError("invalid email")
+        users = self._client.list_users(UserPoolId=self._pool, Filter=f'email = "{email}"', Limit=1)["Users"]
+        if not users:
+            return None
+        return {a["Name"]: a["Value"] for a in users[0]["Attributes"]}["sub"]
+
+    def ensure_group(self, email: str, role: str) -> None:
+        current = {g["GroupName"] for g in
+                   self._client.admin_list_groups_for_user(UserPoolId=self._pool, Username=email)["Groups"]}
+        if role not in current:
+            self._client.admin_add_user_to_group(UserPoolId=self._pool, Username=email, GroupName=role)
+        for stale in current & set(ROLE_GROUPS) - {role}:
+            self._client.admin_remove_user_from_group(UserPoolId=self._pool, Username=email, GroupName=stale)
 
     def reset_mfa(self, email: str) -> None:
         # With MFA required, the next sign-in asks them to set up an authenticator app again.

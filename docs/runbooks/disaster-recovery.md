@@ -74,9 +74,16 @@ On the day:
    archived WAL file, reset passwords to the new environment's, and start a fresh backup chain.
    `infra/database/local-cluster/check_restore.py` rehearses exactly this locally.
 2. Run migrations (there should be nothing to apply), then start the api, worker and web services.
-3. Switch DNS for the api, booking and PMS hostnames to the Hyderabad load balancer.
-4. Confirm with a test booking, a test WhatsApp message and a test call.
-5. Scheduled reminders rebuild themselves from the database; SQS messages lost in Mumbai don't matter.
+   Audit batches keep being sealed into the Hyderabad copy of the audit archive, so the hash chain
+   continues and the daily check still passes.
+3. Re-link staff to the new sign-in pool: run the migrate task with the command
+   `python -m mmpms.tools.sync_staff`. It finds or creates each active staff member's account in the
+   Hyderabad Cognito pool, puts them in their role's group and records the new user ID. Staff then
+   get an email with a temporary password and set up their authenticator app again, unless a
+   standby pool was kept in step beforehand (running the same tool against it regularly does that).
+4. Switch DNS for the api, booking and PMS hostnames to the Hyderabad load balancer.
+5. Confirm with a test booking, a test WhatsApp message and a test call.
+6. Scheduled reminders rebuild themselves from the database; SQS messages lost in Mumbai don't matter.
 
 ## Drills
 

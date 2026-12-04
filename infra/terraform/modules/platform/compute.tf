@@ -168,14 +168,19 @@ resource "aws_iam_role_policy" "worker" {
       # Recordings: write only. The worker can't play them back.
       { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${aws_s3_bucket.data.arn}/recordings/*"] },
       # Sealed audit batches: write and read back for the daily check. No delete.
-      { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"], Resource = ["${aws_s3_bucket.audit.arn}/audit/*"] },
-      { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = [aws_kms_key.data.arn, aws_kms_key.audit.arn] },
+      { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"], Resource = ["arn:aws:s3:::${local.audit_bucket_name}/audit/*"] },
+      { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = local.audit_kms_keys },
     ]
   })
 }
 
 # ---------------------------------------------------------------- task definitions
 locals {
+  # A recovery environment keeps sealing audit batches into the copied archive, so the chain continues.
+  audit_bucket_name = var.restore_from.enabled ? var.restore_from.audit_bucket : aws_s3_bucket.audit.bucket
+  audit_kms_keys = var.restore_from.enabled ? [aws_kms_key.data.arn, aws_kms_key.audit.arn, var.restore_from.kms_key_arn] : [
+  aws_kms_key.data.arn, aws_kms_key.audit.arn]
+
   app_environment = merge({
     MMPMS_ENV                  = var.environment
     MMPMS_AUTH_MODE            = "cognito"
@@ -185,7 +190,7 @@ locals {
     MMPMS_QUEUE_BACKEND        = "aws"
     MMPMS_JOBS_QUEUE_URL       = aws_sqs_queue.jobs.url
     MMPMS_AWS_REGION           = data.aws_region.current.name
-    MMPMS_AUDIT_BUCKET         = aws_s3_bucket.audit.bucket
+    MMPMS_AUDIT_BUCKET         = local.audit_bucket_name
     MMPMS_RECORDINGS_BUCKET    = aws_s3_bucket.data.bucket
     MMPMS_PUBLIC_API_URL       = "https://${var.domain.api}"
     MMPMS_CORS_ORIGINS         = "https://${var.domain.booking},https://${var.domain.pms}"
