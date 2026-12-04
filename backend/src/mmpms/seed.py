@@ -54,6 +54,7 @@ APPOINTMENT_VARS = _vars(("patient_first_name", "text", 30), ("hospital_name", "
 SMS_VARS = _vars(("patient_first_name", "text", 30), ("hospital_name", "text", 40), ("date", "date", 24),
                  ("time", "time", 10), ("hospital_phone", "phone", 16))
 OTP_VARS = _vars(("code", "text", 6), ("hospital_name", "text", 40), ("minutes", "text", 3))
+FOLLOWUP_VARS = _vars(("patient_first_name", "text", 30), ("hospital_name", "text", 40))
 REMINDER_BUTTONS = {
     "en": [{"text": "Confirm", "payload": "confirm"}, {"text": "Reschedule", "payload": "reschedule"}],
     "hi": [{"text": "पुष्टि करें", "payload": "confirm"}, {"text": "समय बदलें", "payload": "reschedule"}],
@@ -86,6 +87,13 @@ TEMPLATES: list[tuple[str, str, str, str, str, list[dict[str, Any]], list[dict[s
     ("appointment_reminder", "sms", "hi", "DLT-PLACEHOLDER-REMIND-HI",
      "याद दिलाना: प्रिय {patient_first_name}, {hospital_name} में आपकी अपॉइंटमेंट {date} को {time} बजे है। समय "
      "बदलने के लिए {hospital_phone} पर कॉल करें।", SMS_VARS, []),
+    # Sent from the inbox when the 24-hour reply window has closed (Utility category).
+    ("conversation_followup", "whatsapp", "en", "conversation_followup_v1",
+     "Hello {patient_first_name}, {hospital_name} has replied to your message. Reply here to continue the "
+     "conversation.", FOLLOWUP_VARS, []),
+    ("conversation_followup", "whatsapp", "hi", "conversation_followup_v1",
+     "नमस्ते {patient_first_name}, {hospital_name} ने आपके संदेश का उत्तर दिया है। बातचीत जारी रखने के लिए यहाँ "
+     "जवाब दें।", FOLLOWUP_VARS, []),
     ("otp", "sms", "en", "DLT-PLACEHOLDER-OTP-EN",
      "{code} is your {hospital_name} verification code. It expires in {minutes} minutes. Do not share it.",
      OTP_VARS, []),

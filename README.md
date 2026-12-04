@@ -38,7 +38,7 @@ frontend/
   booking-web/      patient booking website (React + Vite)
   pms-web/          staff PMS (React + Vite)
 infra/
-  terraform/        modules/platform + envs/staging and envs/production
+  terraform/        modules/platform + envs/staging, envs/production and envs/dr (Hyderabad)
   database/         PostgreSQL + Patroni + pgBackRest image
 .github/workflows/  CI and deployment
 docs/               system flows (PDF) and runbooks: disaster recovery, incidents,
@@ -114,7 +114,8 @@ detection, and the export never skipping a slow transaction.
 
 `infra/database/local-cluster` runs the production database layout locally (three etcd members,
 two PostgreSQL + Patroni nodes, pgBackRest) and checks migrations, the app role's limits,
-failover with no lost commits, the old primary rejoining, and backups:
+failover with no lost commits, the old primary rejoining, and backups. `check_restore.py` then
+rehearses the Hyderabad recovery: the cluster is lost and a new one is rebuilt from the backups.
 
 ```powershell
 cd infra\database; docker build -t mmpms-database:local .
@@ -126,6 +127,10 @@ cd infra\database\local-cluster; docker compose up -d
 
 ```powershell
 cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_cluster.py
+```
+
+```powershell
+cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.py
 ```
 
 ## Deploying

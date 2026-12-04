@@ -58,9 +58,10 @@ Never roll the live database back: that would also lose every good change since.
 This is a business decision (a named person decides) because it loses the last few minutes of
 data and moves the service to another region.
 
-Prepare in advance (not yet in Terraform; do these before go-live):
-- A Hyderabad (`ap-south-2`) Terraform environment, copied from `envs/production` with the region
-  changed and the backup bucket pointed at the Hyderabad copy.
+Prepare in advance (before go-live):
+- `infra/terraform/envs/dr` is the Hyderabad environment. Fill in `dr.tfvars` from production's
+  `dr_copies` output, keep its Terraform state bucket in Hyderabad, an ACM certificate in
+  `ap-south-2`, and replicate the ECR repositories to `ap-south-2` so the images are there.
 - Staff sign-in: Cognito user pools are regional and are not copied. Either keep a standby pool in
   Hyderabad with the same staff, or accept that staff set up passwords and authenticator apps again.
 - Turn on S3 Replication Time Control on the data bucket if the 15-minute copy delay must be
@@ -68,9 +69,11 @@ Prepare in advance (not yet in Terraform; do these before go-live):
 - Register provider webhooks on hostnames you control, so failing over is a DNS change only.
 
 On the day:
-1. Apply the Hyderabad environment. Restore the database from the copied backups (as in section 2,
-   without a target time, using the Hyderabad bucket).
-2. Run migrations, then start the api, worker and web services.
+1. `terraform apply -var-file=dr.tfvars` in `envs/dr`. Its database nodes start with
+   `RESTORE_FROM_BACKUP=true`: they restore the newest backup from the Hyderabad copy, replay every
+   archived WAL file, reset passwords to the new environment's, and start a fresh backup chain.
+   `infra/database/local-cluster/check_restore.py` rehearses exactly this locally.
+2. Run migrations (there should be nothing to apply), then start the api, worker and web services.
 3. Switch DNS for the api, booking and PMS hostnames to the Hyderabad load balancer.
 4. Confirm with a test booking, a test WhatsApp message and a test call.
 5. Scheduled reminders rebuild themselves from the database; SQS messages lost in Mumbai don't matter.

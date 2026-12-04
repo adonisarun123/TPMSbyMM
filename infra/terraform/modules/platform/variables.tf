@@ -92,6 +92,20 @@ variable "app_settings" {
   default     = {}
 }
 
+variable "database_restore" {
+  description = <<-EOT
+    Disaster recovery only. When enabled, the database is built from another environment's copied
+    backups (bucket and the KMS key they're encrypted with) instead of starting empty, and keeps
+    archiving to that bucket.
+  EOT
+  type = object({
+    enabled     = bool
+    bucket      = string
+    kms_key_arn = string
+  })
+  default = { enabled = false, bucket = "", kms_key_arn = "" }
+}
+
 variable "telephony_webhook_cidrs" {
   description = "Exotel's published IP ranges. When set, the WAF blocks /webhooks/telephony from anywhere else."
   type        = list(string)

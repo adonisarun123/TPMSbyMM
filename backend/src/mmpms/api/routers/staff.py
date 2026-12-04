@@ -36,6 +36,7 @@ from mmpms.api.schemas import (
 from mmpms.api.views import staff_appointment
 from mmpms.audit import Actor
 from mmpms.auth import StaffPrincipal
+from mmpms.config import get_settings
 from mmpms.errors import BadRequest, Conflict, NotFound
 from mmpms.models import (
     Appointment,
@@ -65,7 +66,7 @@ from mmpms.roles import (
 )
 from mmpms.services import access, booking, consent, patients
 from mmpms.services.booking import PatientDetails
-from mmpms.services.templates import format_time
+from mmpms.services.templates import find_template, format_time, render
 
 router = APIRouter(prefix="/api", tags=["staff"])
 
@@ -354,6 +355,41 @@ def reply(message_id: uuid.UUID, body: ReplyIn, principal: StaffPrincipal = Depe
     outbound.status, outbound.provider_message_id = "sent", result.provider_message_id
     inbound.needs_attention, inbound.handled_at, inbound.handled_by_staff_id = False, timeutil.now(), principal.id
     audit.record(db, Actor.staff(principal.id), "message.replied", entity_type="message", entity_id=inbound.id,
+                 patient_id=inbound.patient_id)
+
+
+@router.post("/inbox/{message_id}/follow-up", status_code=204)
+def follow_up(message_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_with(WORK_INBOX)),
+              db: Session = DbSession) -> None:
+    """After the 24-hour window, only an approved template may be sent; this one invites a reply."""
+    inbound = db.get(Message, message_id)
+    if inbound is None or inbound.direction != "inbound":
+        raise NotFound("message not found")
+    if _last_inbound(db, inbound.contact_point_id) > timeutil.now() - REPLY_WINDOW:
+        raise Conflict("the reply window is still open; reply normally", code="reply_window_open")
+    latest = consent.current_state(db, inbound.contact_point_id).get(("whatsapp", "service_updates"))
+    if latest == "withdrawn" or consent.current_state(db, inbound.contact_point_id).get(
+            ("whatsapp", "appointment_reminders")) == "withdrawn":
+        raise Conflict("this patient asked not to get WhatsApp messages", code="consent_withdrawn")
+    contact = db.get(ContactPoint, inbound.contact_point_id)
+    patient = db.get(Patient, inbound.patient_id) if inbound.patient_id else None
+    assert contact is not None
+    language = patient.preferred_language if patient else "en"
+    template = find_template(db, "conversation_followup", "whatsapp", language)
+    first_name = patient.full_name.split()[0] if patient else ("जी" if template.language == "hi" else "there")
+    rendered = render(template, {"patient_first_name": first_name, "hospital_name": get_settings().hospital_name})
+    outbound = Message(direction="outbound", channel="whatsapp", contact_point_id=contact.id,
+                       patient_id=inbound.patient_id, template_id=template.id, purpose="service_updates",
+                       status="queued", variables=rendered.values)
+    db.add(outbound)
+    try:
+        result = get_whatsapp().send_template(contact.value, template.provider_template_id, template.language,
+                                              rendered.ordered, [])
+    except ProviderError as exc:
+        raise Conflict(f"WhatsApp did not accept the message ({exc.code})", code="send_failed") from exc
+    outbound.status, outbound.provider_message_id = "sent", result.provider_message_id
+    inbound.needs_attention, inbound.handled_at, inbound.handled_by_staff_id = False, timeutil.now(), principal.id
+    audit.record(db, Actor.staff(principal.id), "message.follow_up_sent", entity_type="message", entity_id=inbound.id,
                  patient_id=inbound.patient_id)
 
 

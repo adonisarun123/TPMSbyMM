@@ -64,6 +64,25 @@ services:
       PATRONI_RESTAPI_CONNECT_ADDRESS: pg1:8008
       PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg1:5432
 
+  # Disaster recovery drill: a separate one-node cluster restored from the backups.
+  #   docker compose --profile restore up -d pg-restore
+  pg-restore:
+    <<: *pg
+    profiles: ["restore"]
+    hostname: pg-restore
+    ports: ["5443:5432"]
+    environment:
+      <<: *pgenv
+      PATRONI_SCOPE: mmpms-restored
+      PATRONI_NAME: pg-restore
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg-restore:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg-restore:5432
+      PATRONI_SUPERUSER_PASSWORD: restored-superuser
+      PATRONI_REPLICATION_PASSWORD: restored-replication
+      MMPMS_OWNER_PASSWORD: restored-owner
+      MMPMS_APP_PASSWORD: restored-app
+      RESTORE_FROM_BACKUP: "true"
+
 networks:
   cluster:
     ipam:

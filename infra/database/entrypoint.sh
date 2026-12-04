@@ -32,4 +32,28 @@ pg1-path=/var/lib/postgresql/data/pgdata
 pg1-socket-path=/var/run/postgresql
 CONF
 
-exec patroni /etc/patroni/base.yml
+# Patroni removes PATRONI_* variables from the environment of the scripts it runs, so keep copies
+# for post-bootstrap.sh (it resets passwords after a restore).
+export MMPMS_SUPERUSER_PASSWORD="${PATRONI_SUPERUSER_PASSWORD:-}"
+export MMPMS_REPLICATION_PASSWORD="${PATRONI_REPLICATION_PASSWORD:-}"
+
+CONFIG=/etc/patroni/base.yml
+if [ "${RESTORE_FROM_BACKUP:-false}" = "true" ]; then
+  # Disaster recovery: build the new cluster from the backups instead of an empty database.
+  CONFIG=/tmp/patroni.yml
+  python3 - <<'PY'
+import yaml
+with open("/etc/patroni/base.yml") as f:
+    config = yaml.safe_load(f)
+config["bootstrap"]["method"] = "pgbackrest"
+config["bootstrap"]["pgbackrest"] = {
+    "command": "/usr/local/bin/restore-from-backup.sh",
+    "keep_existing_recovery_conf": True,
+    "no_params": True,
+}
+with open("/tmp/patroni.yml", "w") as f:
+    yaml.safe_dump(config, f)
+PY
+fi
+
+exec patroni "$CONFIG"

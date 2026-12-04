@@ -64,9 +64,9 @@ jobs:
           terraform_version: 1.10.5
       - run: terraform fmt -recursive -check
         working-directory: infra/terraform
-      - name: Validate both environments
+      - name: Validate every environment
         run: |
-          for env in staging production; do
+          for env in staging production dr; do
             terraform -chdir=infra/terraform/envs/$env init -backend=false -input=false
             terraform -chdir=infra/terraform/envs/$env validate
           done

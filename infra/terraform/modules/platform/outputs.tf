@@ -39,3 +39,11 @@ output "telephony_webhook_base" {
 output "database_ips" {
   value = local.db_ips
 }
+
+output "dr_copies" {
+  description = "Where this environment's backups are copied in Hyderabad. A recovery environment restores from these."
+  value = {
+    data_bucket = aws_s3_bucket.dr["data"].bucket
+    kms_key_arn = aws_kms_key.dr.arn
+  }
+}

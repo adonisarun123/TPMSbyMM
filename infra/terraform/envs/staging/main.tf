@@ -84,5 +84,6 @@ output "platform" {
     cognito              = module.platform.cognito
     ecs                  = module.platform.ecs
     providers_secret_arn = module.platform.providers_secret_arn
+    dr_copies            = module.platform.dr_copies
   }
 }

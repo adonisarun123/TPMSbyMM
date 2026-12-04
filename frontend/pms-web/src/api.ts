@@ -108,6 +108,7 @@ export const api = {
   inbox: () => call<InboxItem[]>("/api/inbox"),
   reply: (id: string, text: string) => post<void>(`/api/inbox/${id}/reply`, { text }),
   inboxDone: (id: string) => post<void>(`/api/inbox/${id}/done`),
+  followUp: (id: string) => post<void>(`/api/inbox/${id}/follow-up`),
   audit: (params: Record<string, string>) => {
     const query = new URLSearchParams(Object.entries(params).filter(([, v]) => v)).toString();
     return call<AuditEntry[]>(`/api/audit${query ? `?${query}` : ""}`);

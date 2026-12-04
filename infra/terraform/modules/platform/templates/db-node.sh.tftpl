@@ -51,6 +51,7 @@ PATRONI_REPLICATION_PASSWORD=$(echo "$SECRETS" | jq -r .replication)
 MMPMS_OWNER_PASSWORD=$(echo "$SECRETS" | jq -r .owner)
 MMPMS_APP_PASSWORD=$(echo "$SECRETS" | jq -r .app)
 BACKUP_BUCKET=${backup_bucket}
+RESTORE_FROM_BACKUP=${restore}
 AWS_REGION=${region}
 ENV
 chmod 600 /etc/mmpms-db.env

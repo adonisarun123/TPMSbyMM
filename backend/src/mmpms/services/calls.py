@@ -321,3 +321,37 @@ def reminder_script(session: Session, provider_call_id: str) -> str:
     return REMINDER_SCRIPT[language].format(hospital=get_settings().hospital_name,
                                             date=format_date(appointment.starts_at, language),
                                             time=format_time(appointment.starts_at))
+
+
+# ------------------------------------------------------------------ clean-up when an end event is lost
+STALE_CALL_HOURS = 4
+BUSY_GRACE = timedelta(minutes=2)
+
+
+def reconcile_stale(session: Session) -> dict[str, int]:
+    """If the provider's hang-up webhook never arrives, nothing else would ever close the call or free
+    the agent. Run every minute: close calls open for hours, and move agents who show as busy with no
+    active call back to away (they choose "available" again themselves)."""
+    now = timeutil.now()
+    stale = session.scalars(select(Call).where(
+        Call.status.in_(("initiated", "ringing", "in_progress")),
+        Call.started_at < now - timedelta(hours=STALE_CALL_HOURS),
+    ).with_for_update(skip_locked=True)).all()
+    for call in stale:
+        call.status = "failed"
+        log.warning("closed call %s: no end event within %s hours", call.id, STALE_CALL_HOURS)
+
+    freed = 0
+    for staff_id, status in presence.valkey().hgetall(presence.STATUS).items():
+        if status != "busy":
+            continue
+        active = session.scalar(select(Call.id).where(
+            Call.agent_staff_id == uuid.UUID(staff_id),
+            or_(Call.status == "in_progress", Call.answered_at > now - BUSY_GRACE),
+        ).limit(1))
+        if active is None:
+            presence.set_status(uuid.UUID(staff_id), "away")
+            presence.publish({"type": "missed_call", "message": "Your last call ended without a signal from the "
+                              "phone system, so you've been set to away."}, uuid.UUID(staff_id))
+            freed += 1
+    return {"stale_calls": len(stale), "freed_agents": freed}

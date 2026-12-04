@@ -169,3 +169,37 @@ def test_sms_failure_adds_patient_to_call_list(client):
     _simulate(client, "sms", [{"type": "status", "id": "d1", "message_id": sms_id, "status": "undelivered"}])
     with session_scope() as session:
         assert session.scalars(select(CallTask.reason)).one() == "reminder_unreached"
+
+
+def test_after_24_hours_only_the_follow_up_template_can_be_sent(client):
+    from tests.conftest import staff_headers
+
+    book_online(client)
+    _simulate(client, "whatsapp", [{"type": "inbound", "id": "in-20", "from": "+919876543210",
+                                    "text": "Is the clinic open on Sunday?"}])
+    headers = staff_headers(client, "AGENT")
+    message_id = client.get("/api/inbox", headers=headers).json()[0]["message_id"]
+    early = client.post(f"/api/inbox/{message_id}/follow-up", headers=headers)
+    assert early.status_code == 409 and early.json()["error"]["code"] == "reply_window_open"
+
+    timeutil.clock.advance(timedelta(hours=25))
+    headers = staff_headers(client, "AGENT")
+    late_reply = client.post(f"/api/inbox/{message_id}/reply", headers=headers, json={"text": "Yes"})
+    assert late_reply.json()["error"]["code"] == "reply_window_closed"
+    assert client.post(f"/api/inbox/{message_id}/follow-up", headers=headers).status_code == 204
+    sent = _whatsapp_sent()[-1]
+    assert sent.payload["template"] == "conversation_followup_v1" and sent.payload["variables"][0] == "Ravi"
+    assert client.get("/api/inbox", headers=headers).json() == []
+
+
+def test_no_follow_up_after_stop(client):
+    from tests.conftest import staff_headers
+
+    book_online(client)
+    _simulate(client, "whatsapp", [{"type": "inbound", "id": "in-21", "from": "+919876543210", "text": "hello"}])
+    _simulate(client, "whatsapp", [{"type": "inbound", "id": "in-22", "from": "+919876543210", "text": "STOP"}])
+    headers = staff_headers(client, "AGENT")
+    message_id = client.get("/api/inbox", headers=headers).json()[0]["message_id"]
+    timeutil.clock.advance(timedelta(hours=25))
+    response = client.post(f"/api/inbox/{message_id}/follow-up", headers=staff_headers(client, "AGENT"))
+    assert response.status_code == 409 and response.json()["error"]["code"] == "consent_withdrawn"

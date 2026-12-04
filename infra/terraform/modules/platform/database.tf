@@ -66,15 +66,23 @@ resource "aws_iam_role_policy_attachment" "db" {
   policy_arn = each.value
 }
 
+locals {
+  # Normally backups go to this environment's data bucket. A recovery environment restores from, and
+  # keeps archiving to, the copied backups it was given instead.
+  backup_bucket_name = var.database_restore.enabled ? var.database_restore.bucket : aws_s3_bucket.data.bucket
+  backup_bucket_arn  = "arn:aws:s3:::${local.backup_bucket_name}"
+  backup_kms_keys    = var.database_restore.enabled ? [aws_kms_key.data.arn, var.database_restore.kms_key_arn] : [aws_kms_key.data.arn]
+}
+
 resource "aws_iam_role_policy" "db" {
   role = aws_iam_role.db.id
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
       { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.db.arn] },
-      { Effect = "Allow", Action = ["s3:ListBucket"], Resource = [aws_s3_bucket.data.arn], Condition = { StringLike = { "s3:prefix" = ["pgbackrest/*", "pgbackrest"] } } },
-      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = ["${aws_s3_bucket.data.arn}/pgbackrest/*"] },
-      { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = [aws_kms_key.data.arn] },
+      { Effect = "Allow", Action = ["s3:ListBucket"], Resource = [local.backup_bucket_arn], Condition = { StringLike = { "s3:prefix" = ["pgbackrest/*", "pgbackrest"] } } },
+      { Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject", "s3:DeleteObject"], Resource = ["${local.backup_bucket_arn}/pgbackrest/*"] },
+      { Effect = "Allow", Action = ["kms:Decrypt", "kms:GenerateDataKey"], Resource = local.backup_kms_keys },
     ]
   })
 }
@@ -126,7 +134,8 @@ resource "aws_instance" "db" {
     db_image      = var.images.database
     region        = data.aws_region.current.name
     secret_arn    = aws_secretsmanager_secret.db.arn
-    backup_bucket = aws_s3_bucket.data.bucket
+    backup_bucket = local.backup_bucket_name
+    restore       = var.database_restore.enabled
     volume_id     = count.index < 2 ? replace(aws_ebs_volume.db[count.index].id, "-", "") : ""
     log_group     = aws_cloudwatch_log_group.service["database"].name
     ecr_registry  = split("/", var.images.database)[0]

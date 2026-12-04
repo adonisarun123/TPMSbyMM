@@ -1,0 +1,17 @@
+# Copy to dr.tfvars. Fill in from production's outputs and keep it ready before you need it.
+production_backup_copy = {
+  bucket      = "mmpms-production-data-dr-123456789012"
+  kms_key_arn = "arn:aws:kms:ap-south-2:123456789012:key/REPLACE"
+}
+domain = {
+  api     = "api.example-hospital.in"
+  booking = "book.example-hospital.in"
+  pms     = "pms.example-hospital.in"
+}
+certificate_arn = "arn:aws:acm:ap-south-2:123456789012:certificate/REPLACE"
+images = {
+  backend  = "123456789012.dkr.ecr.ap-south-2.amazonaws.com/mmpms-backend:REPLACE_WITH_GIT_SHA"
+  web      = "123456789012.dkr.ecr.ap-south-2.amazonaws.com/mmpms-web:REPLACE_WITH_GIT_SHA"
+  database = "123456789012.dkr.ecr.ap-south-2.amazonaws.com/mmpms-database:REPLACE_WITH_GIT_SHA"
+}
+alert_email = "ops@example-hospital.in"

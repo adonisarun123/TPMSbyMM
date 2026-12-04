@@ -12,7 +12,7 @@ from mmpms.db import session_scope
 from mmpms.infra import get_audit_store
 from mmpms.models import StaffUser, WebhookEvent
 from mmpms.providers.factory import get_telephony
-from mmpms.services import audit_export, messaging, presence, reminders
+from mmpms.services import audit_export, calls, messaging, presence, reminders
 
 log = logging.getLogger(__name__)
 SWEEP_AFTER = timedelta(minutes=2)
@@ -44,10 +44,12 @@ def dispatch(body: dict[str, Any]) -> None:
         swept = sweep_unprocessed_webhooks()
         try:
             agents = presence.sweep()
+            with session_scope() as session:
+                agents.update(calls.reconcile_stale(session))
         except Exception:  # noqa: BLE001 - a Valkey outage must not stop reminders
             log.exception("presence sweep failed")
             agents = {}
-        if ran or swept or agents.get("offline") or agents.get("wrapped"):
+        if ran or swept or any(agents.get(k) for k in ("offline", "wrapped", "stale_calls", "freed_agents")):
             log.info("tick: %s jobs, %s swept webhook events, presence %s", ran, swept, agents)
     elif kind == "agent_availability":
         with session_scope() as session:

@@ -296,3 +296,22 @@ def test_websocket_refuses_without_a_token_and_for_doctors():
 def test_access_grants_table_is_reachable(client):
     with session_scope() as session:
         assert session.scalars(select(AccessGrant)).all() == []
+
+
+def test_lost_hang_up_does_not_leave_the_agent_stuck(client):
+    book_online(client)
+    agent = staff_id("agent@mmpms.local")
+    call_event(client, "incoming", call_id="c7", **{"from": PATIENT_PHONE})
+    call_event(client, "answered", call_id="c7", agent_phone=AGENT_PHONE)
+    assert presence.get_status(agent) == "busy"
+    presence.valkey().set(presence.STARTED, 0)
+
+    timeutil.clock.advance(timedelta(minutes=30))
+    tick()
+    assert presence.get_status(agent) == "busy"  # still genuinely on the call
+
+    timeutil.clock.advance(timedelta(hours=4))  # the hang-up webhook never arrived
+    tick()
+    with session_scope() as session:
+        assert session.scalars(select(Call.status).where(Call.provider_call_id == "c7")).one() == "failed"
+    assert presence.get_status(agent) == "away"

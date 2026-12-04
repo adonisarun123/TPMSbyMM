@@ -38,7 +38,12 @@ export default function Inbox() {
                     onChange={(e) => setDrafts({ ...drafts, [m.message_id]: e.target.value })} placeholder="Type a reply" />
                   <button className="primary" disabled={!(drafts[m.message_id] ?? "").trim()}>Send</button>
                 </form>
-              ) : <p className="muted small-text">The 24-hour window has closed; only an approved template can be sent now.</p>}
+              ) : (
+                <div className="row-actions">
+                  <span className="muted small-text">The 24-hour window has closed. You can send the approved follow-up template, which asks the patient to reply.</span>
+                  <button className="secondary" onClick={() => act(() => api.followUp(m.message_id))}>Send follow-up</button>
+                </div>
+              )}
               <button className="link" onClick={() => act(() => api.inboxDone(m.message_id))}>Mark as handled</button>
             </li>
           ))}
