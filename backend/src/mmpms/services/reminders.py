@@ -56,7 +56,8 @@ def plan_for_appointment(session: Session, appointment: Appointment) -> None:
 
 
 def cancel_pending(session: Session, appointment_id: uuid.UUID, reason: str,
-                   kinds: tuple[str, ...] = ("booking_confirmation", "send_reminder", "fallback_check")) -> None:
+                   kinds: tuple[str, ...] = ("booking_confirmation", "send_reminder", "fallback_check",
+                                             "voice_reminder")) -> None:
     session.execute(
         update(ScheduledJob)
         .where(ScheduledJob.appointment_id == appointment_id, ScheduledJob.status == "pending",
@@ -165,12 +166,51 @@ def _run_appointment_message(session: Session, job: ScheduledJob) -> None:
     assert contact is not None and patient is not None
     key = "booking_confirmation" if job.kind == "booking_confirmation" else "appointment_reminder"
 
+    # WhatsApp first. Reminder calls only for patients who chose voice and don't use WhatsApp.
     if consent.has_consent(session, contact.id, "whatsapp", PURPOSE):
         job.status, job.result = "done", _whatsapp(session, appointment, contact, patient, key)
+    elif job.kind == "send_reminder" and consent.has_consent(session, contact.id, "voice", PURPOSE):
+        from mmpms.services.calls import start_voice_reminder  # imported here: calls depends on this module
+
+        job.status, job.result = "done", start_voice_reminder(session, appointment, contact, patient, attempt=1)
     elif consent.has_consent(session, contact.id, "sms", PURPOSE):
         job.status, job.result = "done", _sms(session, appointment, contact, patient, key)
     else:
-        job.status, job.result = "skipped", "no consent for whatsapp or sms"
+        job.status, job.result = "skipped", "no consent for whatsapp, voice or sms"
+
+
+def send_sms_reminder(session: Session, appointment: Appointment) -> str:
+    """Used when reminder calls go unanswered twice."""
+    contact = session.get(ContactPoint, appointment.contact_point_id)
+    patient = session.get(Patient, appointment.patient_id)
+    assert contact is not None and patient is not None
+    if consent.has_consent(session, contact.id, "sms", PURPOSE):
+        return _sms(session, appointment, contact, patient, "appointment_reminder")
+    open_call_task(session, appointment, "reminder_unreached")
+    return "no sms consent; added to call list"
+
+
+def _run_voice_retry(session: Session, job: ScheduledJob) -> None:
+    appointment = session.get(Appointment, job.appointment_id)
+    reason = _skip_reason(appointment, "send_reminder")
+    if reason:
+        job.status, job.result = "skipped", reason
+        return
+    assert appointment is not None
+    if not timeutil.in_send_window(timeutil.now()):
+        if not _defer_to_window(job, appointment):
+            job.status, job.result = "done", send_sms_reminder(session, appointment)
+        return
+    contact = session.get(ContactPoint, appointment.contact_point_id)
+    patient = session.get(Patient, appointment.patient_id)
+    assert contact is not None and patient is not None
+    if not consent.has_consent(session, contact.id, "voice", PURPOSE):
+        job.status, job.result = "done", send_sms_reminder(session, appointment)
+        return
+    from mmpms.services.calls import start_voice_reminder
+
+    attempt = int(job.payload.get("attempt", 2))
+    job.status, job.result = "done", start_voice_reminder(session, appointment, contact, patient, attempt=attempt)
 
 
 def _run_fallback(session: Session, job: ScheduledJob) -> None:
@@ -223,6 +263,8 @@ def handle_job(session: Session, job: ScheduledJob) -> None:
         _run_appointment_message(session, job)
     elif job.kind == "fallback_check":
         _run_fallback(session, job)
+    elif job.kind == "voice_reminder":
+        _run_voice_retry(session, job)
     elif job.kind == "fetch_recording":
         from mmpms.services.calls import fetch_recording  # imported here: calls depends on this module
 

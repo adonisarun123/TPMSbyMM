@@ -5,6 +5,7 @@ The platform only sees normalised CallEvents:
   answered      an agent picked up; drives the screen pop
   completed     the call ended; may carry a recording URL
   agent_missed  a call was offered to an agent who didn't answer
+  keypress      the patient pressed a key in a reminder call (step says which menu)
 
 The emergency option (key 9) is configured inside the Exotel flow and never depends on this code.
 """
@@ -34,6 +35,7 @@ class CallEvent:
     duration_seconds: int | None = None
     recording_url: str | None = None
     ivr_choice: str | None = None
+    step: str | None = None  # keypress only: "menu" or "confirm_cancel"
 
 
 class TelephonyError(Exception):
@@ -44,6 +46,8 @@ class TelephonyProvider(Protocol):
     name: str
 
     def connect_call(self, agent_phone: str, patient_phone: str, status_callback_url: str) -> str: ...
+
+    def start_reminder_call(self, patient_phone: str, status_callback_url: str) -> str: ...
 
     def set_agent_available(self, agent_id: str, available: bool) -> None: ...
 
@@ -73,6 +77,7 @@ class MockTelephony:
     connected: list[dict[str, str]] = field(default_factory=list)
     availability: dict[str, bool] = field(default_factory=dict)
     deleted: list[str] = field(default_factory=list)
+    reminder_calls: list[dict[str, str]] = field(default_factory=list)
     fail_downloads: bool = False
 
     def connect_call(self, agent_phone: str, patient_phone: str, status_callback_url: str) -> str:
@@ -80,6 +85,12 @@ class MockTelephony:
         self.connected.append({"call_id": call_id, "agent": agent_phone, "patient": patient_phone,
                                "callback": status_callback_url})
         log.info("MOCK call: ringing agent %s first, then patient %s", agent_phone[-4:], patient_phone[-4:])
+        return call_id
+
+    def start_reminder_call(self, patient_phone: str, status_callback_url: str) -> str:
+        call_id = f"mock-reminder-{uuid.uuid4()}"
+        self.reminder_calls.append({"call_id": call_id, "patient": patient_phone, "callback": status_callback_url})
+        log.info("MOCK reminder call to %s", patient_phone[-4:])
         return call_id
 
     def set_agent_available(self, agent_id: str, available: bool) -> None:
@@ -103,7 +114,7 @@ class MockTelephony:
             event_key=str(e["id"]), kind=str(e["kind"]), provider_call_id=str(e["call_id"]),
             direction=e.get("direction"), from_phone=e.get("from"), to_phone=e.get("to"),
             agent_phone=e.get("agent_phone"), status=e.get("status"), duration_seconds=e.get("duration"),
-            recording_url=e.get("recording_url"), ivr_choice=e.get("ivr"),
+            recording_url=e.get("recording_url"), ivr_choice=e.get("ivr") or e.get("digits"), step=e.get("step"),
         ) for e in params.get("events", [])]
 
 
@@ -129,8 +140,9 @@ class ExotelTelephony:
     name = "exotel"
 
     def __init__(self, sid: str, api_key: str, api_token: str, subdomain: str, caller_id: str,
-                 webhook_token: str) -> None:
+                 webhook_token: str, reminder_flow_url: str = "") -> None:
         self._base = f"https://{subdomain}/v1/Accounts/{sid}"
+        self._reminder_flow_url = reminder_flow_url
         self._auth = (api_key, api_token)
         self._caller_id = caller_id
         self._webhook_token = webhook_token
@@ -144,6 +156,19 @@ class ExotelTelephony:
         })
         if response.status_code >= 400:
             raise TelephonyError(f"Exotel refused the call ({response.status_code})")
+        return str(response.json()["Call"]["Sid"])
+
+    def start_reminder_call(self, patient_phone: str, status_callback_url: str) -> str:
+        # Connects the patient to the reminder flow in Exotel. That flow reads the script from
+        # /webhooks/telephony/script, gathers a key, and sends it to /webhooks/telephony/keypress.
+        if not self._reminder_flow_url:
+            raise TelephonyError("MMPMS_EXOTEL_REMINDER_FLOW_URL is not set")
+        response = self._http.post(f"{self._base}/Calls/connect.json", auth=self._auth, data={
+            "From": patient_phone, "CallerId": self._caller_id, "Url": self._reminder_flow_url, "Record": "false",
+            "StatusCallback": status_callback_url, "StatusCallbackEvents[0]": "terminal",
+        })
+        if response.status_code >= 400:
+            raise TelephonyError(f"Exotel refused the reminder call ({response.status_code})")
         return str(response.json()["Call"]["Sid"])
 
     def set_agent_available(self, agent_id: str, available: bool) -> None:
@@ -173,12 +198,12 @@ class ExotelTelephony:
 
     def parse(self, stage: str, params: Mapping[str, Any]) -> list[CallEvent]:
         sid = str(params.get("CallSid") or "")
-        if not sid or stage not in ("incoming", "answered", "completed", "agent_missed"):
+        if not sid or stage not in ("incoming", "answered", "completed", "agent_missed", "keypress"):
             return []
         raw_status = str(params.get("Status") or params.get("DialCallStatus") or "completed").lower()
         duration = params.get("DialCallDuration") or params.get("ConversationDuration")
         return [CallEvent(
-            event_key=f"{stage}:{sid}",
+            event_key=f"{stage}:{sid}:{params.get('step') or ''}:{params.get('digits') or ''}",
             kind=stage,
             provider_call_id=sid,
             direction="outbound" if str(params.get("Direction", "")).startswith("outbound") else "inbound",
@@ -189,4 +214,5 @@ class ExotelTelephony:
             duration_seconds=int(duration) if str(duration or "").isdigit() else None,
             recording_url=params.get("RecordingUrl") or None,
             ivr_choice=(str(params.get("digits") or "").strip('"') or None),
+            step=str(params.get("step")) if params.get("step") else None,
         )]

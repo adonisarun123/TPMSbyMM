@@ -80,6 +80,7 @@ class StaffUser(Base):
     phone: Mapped[str | None] = mapped_column(Text)  # rung first for click-to-call
     telephony_agent_id: Mapped[str | None] = mapped_column(Text)
     department_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("departments.id"))
+    last_auth_time: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -93,6 +94,8 @@ class Patient(Base):
     sex: Mapped[str] = mapped_column(Text, default="unknown")
     preferred_language: Mapped[str] = mapped_column(Text, default="en")
     home_branch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("branches.id"))
+    merged_into_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("patients.id"))
+    merged_at: Mapped[datetime | None]
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -131,6 +134,8 @@ class Appointment(Base):
     cancel_reason: Mapped[str | None] = mapped_column(Text)
     confirmed_at: Mapped[datetime | None]
     cancelled_at: Mapped[datetime | None]
+    attended_at: Mapped[datetime | None]
+    status_changed_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -239,6 +244,10 @@ class Call(Base):
     recording_key: Mapped[str | None] = mapped_column(Text)
     recording_sha256: Mapped[str | None] = mapped_column(Text)
     recording_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    purpose: Mapped[str] = mapped_column(Text, default="conversation")
+    appointment_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("appointments.id"))
+    keypress: Mapped[str | None] = mapped_column(Text)
+    attempt: Mapped[int] = mapped_column(SmallInteger, default=1)
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 

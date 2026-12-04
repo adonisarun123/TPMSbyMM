@@ -138,6 +138,14 @@ resource "aws_iam_role_policy" "api" {
       { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = [aws_kms_key.data.arn] },
       # Only the api can read recordings, to sign short-lived playback links.
       { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.data.arn}/recordings/*"] },
+      # Staff management from the PMS admin screens.
+      {
+        Effect = "Allow"
+        Action = ["cognito-idp:AdminCreateUser", "cognito-idp:AdminAddUserToGroup", "cognito-idp:AdminRemoveUserFromGroup",
+          "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser", "cognito-idp:AdminUserGlobalSignOut",
+        "cognito-idp:AdminSetUserMFAPreference"]
+        Resource = [aws_cognito_user_pool.staff.arn]
+      },
     ]
   })
 }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { api, ApiError, CallRow, dateOf, dateTimeOf, errorText, PatientDetail as Detail, TimelineItem } from "../api";
 import { signInAgain } from "../auth";
 import SlotPicker from "./SlotPicker";
 
-const CHANNELS = ["whatsapp", "sms"] as const;
+const CHANNELS = ["whatsapp", "sms", "voice"] as const;
+const CHANNEL_NAMES: Record<string, string> = { whatsapp: "WhatsApp", sms: "SMS", voice: "Phone call" };
 const REASONS: Record<string, string> = {
   emergency_treatment: "Emergency treatment",
   patient_on_line: "Patient is on the line asking for help",
@@ -12,10 +13,12 @@ const REASONS: Record<string, string> = {
   other: "Other",
 };
 
-type Props = { canManage: boolean; canCall: boolean; canPlay: boolean };
+type Props = { canManage: boolean; canCall: boolean; canPlay: boolean; canMerge: boolean };
 
-export default function PatientDetail({ canManage, canCall, canPlay }: Props) {
+export default function PatientDetail({ canManage, canCall, canPlay, canMerge }: Props) {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
+  const [merging, setMerging] = useState(false);
   const [patient, setPatient] = useState<Detail>();
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
@@ -37,9 +40,13 @@ export default function PatientDetail({ canManage, canCall, canPlay }: Props) {
       })
       .catch((e) => {
         if (e instanceof ApiError && e.code === "restricted_record") setRestricted(true);
-        else setError(errorText(e));
+        else if (e instanceof ApiError && e.code === "merged") {
+          // This record was merged into another one; go to the record that was kept.
+          const kept = e.message.match(/[0-9a-f-]{36}/)?.[0];
+          if (kept) navigate(`/patients/${kept}`, { replace: true });
+        } else setError(errorText(e));
       });
-  }, [id]);
+  }, [id, navigate]);
   useEffect(load, [load]);
 
   async function act(action: () => Promise<unknown>, done?: string) {
@@ -66,8 +73,13 @@ export default function PatientDetail({ canManage, canCall, canPlay }: Props) {
             {patient.date_of_birth && ` · born ${dateOf(patient.date_of_birth)}`} · {patient.sex} · messages in {patient.preferred_language === "hi" ? "Hindi" : "English"}
           </p>
         </div>
-        {canManage && <button className="primary" onClick={() => setBooking(true)}>Book appointment</button>}
+        <div className="row-actions">
+          {canMerge && <button className="secondary" onClick={() => setMerging(true)}>Merge duplicate</button>}
+          {canManage && <button className="primary" onClick={() => setBooking(true)}>Book appointment</button>}
+        </div>
       </header>
+      {merging && <MergePanel patientId={patient.id} patientName={patient.full_name} onClose={() => setMerging(false)}
+        onMerged={(keptId) => { setMerging(false); navigate(`/patients/${keptId}`); }} />}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="ok" role="status">{notice}</p>}
 
@@ -104,7 +116,7 @@ export default function PatientDetail({ canManage, canCall, canPlay }: Props) {
               )}
               {CHANNELS.map((channel) => (
                 <div className="consent-row" key={channel}>
-                  <span>{channel === "sms" ? "SMS" : "WhatsApp"} reminders</span>
+                  <span>{CHANNEL_NAMES[channel]} reminders</span>
                   <span className={granted(channel) ? "chip confirmed" : "chip cancelled"}>{granted(channel) ? "on" : "off"}</span>
                   {canManage && (
                     <button className="small" onClick={() => act(() => api.recordConsent(patient.id, {
@@ -206,5 +218,41 @@ function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: ()
         )}
       </div>
     </section>
+  );
+}
+
+function MergePanel({ patientId, patientName, onClose, onMerged }: {
+  patientId: string; patientName: string; onClose: () => void; onMerged: (keptId: string) => void;
+}) {
+  const [q, setQ] = useState("");
+  const [results, setResults] = useState<{ id: string; mrn: string; full_name: string; date_of_birth: string | null }[]>([]);
+  const [error, setError] = useState<string>();
+
+  return (
+    <div className="panel">
+      <h2>Merge {patientName} into another record</h2>
+      <p className="muted">Use this when the same person has two records. Appointments, messages, calls and phone numbers move to the record you keep. This can't be undone from the PMS.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <form className="search" onSubmit={async (e) => {
+        e.preventDefault();
+        try { setResults((await api.searchPatients(q.trim())).filter((r) => r.id !== patientId)); } catch (err) { setError(errorText(err)); }
+      }}>
+        <input aria-label="Find the record to keep" placeholder="Name, hospital number or mobile number" value={q}
+          minLength={2} required onChange={(e) => setQ(e.target.value)} />
+        <button className="primary">Find</button>
+      </form>
+      <ul className="pick">
+        {results.map((r) => (
+          <li key={r.id}>
+            <button onClick={async () => {
+              try { await api.mergePatient(patientId, r.id); onMerged(r.id); } catch (err) { setError(errorText(err)); }
+            }}>
+              <strong>Keep {r.full_name}</strong><span className="mono">{r.mrn}{r.date_of_birth ? ` · ${dateOf(r.date_of_birth)}` : ""}</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <button className="link" onClick={onClose}>Close</button>
+    </div>
   );
 }

@@ -18,7 +18,9 @@ fi
 cat > /etc/pgbackrest/pgbackrest.conf <<CONF
 [global]
 ${REPO}
-repo1-retention-full=7
+# Keep everything needed to restore to any moment in the last 35 days.
+repo1-retention-full-type=time
+repo1-retention-full=35
 process-max=2
 archive-async=y
 spool-path=/var/spool/pgbackrest

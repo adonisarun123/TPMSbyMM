@@ -31,6 +31,7 @@ from mmpms.providers import get_sms, get_whatsapp  # noqa: E402
 from mmpms.providers.factory import get_telephony  # noqa: E402
 from mmpms.seed import run as seed  # noqa: E402
 from mmpms.services import presence  # noqa: E402
+from mmpms.services.identity import get_identity  # noqa: E402
 from mmpms.worker.handlers import dispatch  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -71,8 +72,10 @@ def clean_state(database: None) -> Iterator[None]:
     telephony.connected.clear()  # type: ignore[attr-defined]
     telephony.availability.clear()  # type: ignore[attr-defined]
     telephony.deleted.clear()  # type: ignore[attr-defined]
+    telephony.reminder_calls.clear()  # type: ignore[attr-defined]
     telephony.fail_downloads = False  # type: ignore[attr-defined]
     presence.valkey().flushdb()
+    get_identity().actions.clear()  # type: ignore[attr-defined]
     yield
     timeutil.clock.set(None)
 

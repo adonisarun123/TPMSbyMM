@@ -94,7 +94,8 @@ def book(body: PublicBookingIn, session_: BookingSession = Depends(booking_sessi
 
     # Consent is recorded per channel and purpose, with the notice version shown on the page.
     given_by = "guardian" if body.booking_for == "child" else "self"
-    for channel, chosen in (("whatsapp", body.consent.whatsapp), ("sms", body.consent.sms)):
+    for channel, chosen in (("whatsapp", body.consent.whatsapp), ("sms", body.consent.sms),
+                            ("voice", body.consent.voice)):
         if chosen:
             consent.record(db, contact_point_id=contact.id, channel=channel, purpose="appointment_reminders",
                            action="granted", source="web", actor=actor, patient_id=patient.id, given_by=given_by,

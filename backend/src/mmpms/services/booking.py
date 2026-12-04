@@ -180,7 +180,8 @@ def confirm(session: Session, appointment: Appointment, actor: Actor, source: st
         raise Conflict("this appointment can no longer be confirmed", code="appointment_changed")
     appointment.status = "confirmed"
     appointment.confirmed_at = timeutil.now()
-    reminders.cancel_pending(session, appointment.id, "appointment confirmed", kinds=("send_reminder",))
+    reminders.cancel_pending(session, appointment.id, "appointment confirmed",
+                             kinds=("send_reminder", "voice_reminder"))
     audit.record(session, actor, "appointment.confirmed", entity_type="appointment", entity_id=appointment.id,
                  patient_id=appointment.patient_id, details={"source": source})
     return True
@@ -218,3 +219,24 @@ def reschedule(session: Session, appointment: Appointment, new_start: datetime, 
     audit.record(session, actor, "appointment.rescheduled", entity_type="appointment", entity_id=appointment.id,
                  patient_id=appointment.patient_id,
                  details={"from": previous.isoformat(), "to": appointment.starts_at.isoformat()})
+
+
+def record_outcome(session: Session, appointment: Appointment, actor: Actor, staff_id: uuid.UUID, outcome: str) -> None:
+    """The front desk marks a visit attended or a no-show, on or after the appointment."""
+    if appointment.status not in ACTIVE:
+        raise Conflict("this appointment is not active", code="appointment_changed")
+    now = timeutil.now()
+    if outcome == "attended":
+        if timeutil.to_local(appointment.starts_at).date() > timeutil.to_local(now).date():
+            raise Conflict("a visit can't be marked attended before its day")
+        appointment.status, appointment.attended_at = "completed", now
+    elif outcome == "no_show":
+        if appointment.starts_at > now:
+            raise Conflict("a no-show can only be recorded after the appointment time")
+        appointment.status = "no_show"
+    else:
+        raise BadRequest("outcome must be attended or no_show")
+    appointment.status_changed_by_staff_id = staff_id
+    reminders.cancel_pending(session, appointment.id, f"appointment {appointment.status}")
+    audit.record(session, actor, f"appointment.{outcome}", entity_type="appointment", entity_id=appointment.id,
+                 patient_id=appointment.patient_id)

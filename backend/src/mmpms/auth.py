@@ -112,6 +112,13 @@ def authenticate_staff(session: Session, token: str) -> StaffPrincipal:
     if staff.role not in claims.get("cognito:groups", []):
         raise Forbidden("your sign-in group does not match your role")
     auth_time = datetime.fromtimestamp(int(claims["auth_time"]), UTC) if claims.get("auth_time") else None
+    if auth_time and staff.last_auth_time != auth_time:
+        # The first request after each sign-in records it. (Failed sign-ins stay in Cognito.)
+        from mmpms import audit  # imported here: audit imports nothing from auth, but keep auth light
+
+        staff.last_auth_time = auth_time
+        audit.record(session, audit.Actor.staff(staff.id), "auth.signed_in", entity_type="staff",
+                     entity_id=staff.id, details={"auth_time": auth_time.isoformat()})
     return StaffPrincipal(staff.id, staff.email, staff.full_name, Role(staff.role), staff.branch_id,
                           staff.department_id, auth_time, int(claims["exp"]))
 

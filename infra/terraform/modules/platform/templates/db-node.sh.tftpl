@@ -59,10 +59,10 @@ docker run -d --name patroni --restart unless-stopped --network host --shm-size 
   --log-driver awslogs --log-opt awslogs-region=${region} --log-opt awslogs-group=${log_group} --log-opt awslogs-stream=${node_name}-patroni \
   --env-file /etc/mmpms-db.env -v /var/lib/pg:/var/lib/postgresql/data ${db_image}
 
-# ------------------------------------------------------------------ nightly full backup (primary only)
+# ------------------------------------------------------------------ nightly backup (primary only)
 cat > /etc/systemd/system/mmpms-backup.service <<UNIT
 [Unit]
-Description=pgBackRest full backup when this node is the primary
+Description=pgBackRest backup when this node is the primary (full on Sundays, differential otherwise)
 [Service]
 Type=oneshot
 ExecStart=/usr/bin/docker exec patroni /usr/local/bin/backup-if-primary.sh

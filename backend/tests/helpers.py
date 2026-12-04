@@ -42,7 +42,7 @@ def slot(hour: int, minute: int = 0, day: str = TUESDAY) -> str:
 
 def book_online(client: TestClient, *, phone: str = "+919876543210", name: str = "Ravi Kumar",
                 dob: str = "1985-04-12", doctor: str = "Dr. Asha Rao", at: str | None = None,
-                whatsapp: bool = True, sms: bool = True, language: str = "en",
+                whatsapp: bool = True, sms: bool = True, voice: bool = False, language: str = "en",
                 booking_for: str = "self") -> dict[str, Any]:
     headers = verify_phone(client, phone)
     response = client.post("/public/appointments", headers=headers, json={
@@ -50,7 +50,7 @@ def book_online(client: TestClient, *, phone: str = "+919876543210", name: str =
         "starts_at": at or slot(10),
         "patient": {"full_name": name, "date_of_birth": dob, "sex": "male", "preferred_language": language},
         "booking_for": booking_for,
-        "consent": {"whatsapp": whatsapp, "sms": sms},
+        "consent": {"whatsapp": whatsapp, "sms": sms, "voice": voice},
         "notice_version": "2026-12-v1",
     })
     return {"response": response, "headers": headers}

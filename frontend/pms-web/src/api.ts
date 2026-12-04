@@ -52,6 +52,13 @@ export type Grant = {
   reason_text: string; granted_at: string; expires_at: string; review_status: string; review_note: string | null;
 };
 export type PresenceRow = { staff_id: string; name: string; status: string; last_seen: string | null };
+export type StaffDetail = {
+  id: string; email: string; full_name: string; role: Role; is_active: boolean; phone_masked: string | null;
+  department_id: string | null; telephony_agent_id: string | null; last_sign_in: string | null;
+};
+export type DepartmentAdmin = { id: string; name: string; public_name: string; is_sensitive: boolean; is_bookable_online: boolean };
+export type DoctorAdmin = { id: string; full_name: string; department_id: string; is_active: boolean };
+export type ScheduleBlock = { weekday: number; start_time: string; end_time: string; slot_minutes: number };
 export type ConsentRow = { channel: string; purpose: string; action: string };
 export type Contact = {
   contact_point_id: string; phone_masked: string; relation: string; is_primary: boolean; verified: boolean;
@@ -116,6 +123,22 @@ export const api = {
   reviewGrant: (id: string, outcome: "justified" | "not_justified", note: string) =>
     post<Grant>(`/api/break-glass/${id}/review`, { outcome, note }),
   presence: () => call<PresenceRow[]>("/api/presence"),
+  recordOutcome: (id: string, outcome: "attended" | "no_show") =>
+    post<Appointment>(`/api/appointments/${id}/outcome`, { outcome }),
+  mergePatient: (id: string, intoId: string) => post<PatientSummary>(`/api/patients/${id}/merge`, { into_patient_id: intoId }),
+  adminStaff: () => call<StaffDetail[]>("/api/admin/staff"),
+  createStaff: (body: unknown) => post<StaffDetail>("/api/admin/staff", body),
+  updateStaff: (id: string, body: unknown) => post<StaffDetail>(`/api/admin/staff/${id}`, body),
+  setStaffActive: (id: string, active: boolean) => post<StaffDetail>(`/api/admin/staff/${id}/${active ? "enable" : "disable"}`),
+  resetMfa: (id: string) => post<void>(`/api/admin/staff/${id}/reset-mfa`),
+  adminDepartments: () => call<DepartmentAdmin[]>("/api/admin/departments"),
+  saveDepartment: (id: string | null, body: unknown) =>
+    post<DepartmentAdmin>(id ? `/api/admin/departments/${id}` : "/api/admin/departments", body),
+  adminDoctors: () => call<DoctorAdmin[]>("/api/admin/doctors"),
+  saveDoctor: (id: string | null, body: unknown) => post<DoctorAdmin>(id ? `/api/admin/doctors/${id}` : "/api/admin/doctors", body),
+  schedule: (doctorId: string) => call<ScheduleBlock[]>(`/api/admin/doctors/${doctorId}/schedule`),
+  saveSchedule: (doctorId: string, blocks: ScheduleBlock[]) =>
+    call<ScheduleBlock[]>(`/api/admin/doctors/${doctorId}/schedule`, { method: "PUT", body: JSON.stringify(blocks) }),
 };
 
 export const API_BASE = BASE;

@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api, Appointment, errorText, timeOf, today } from "../api";
 import SlotPicker from "./SlotPicker";
 
-export default function Appointments({ canManage }: { canManage: boolean }) {
+export default function Appointments({ canManage, canRecord }: { canManage: boolean; canRecord: boolean }) {
   const [day, setDay] = useState(today());
   const [rows, setRows] = useState<Appointment[]>([]);
   const [error, setError] = useState<string>();
@@ -31,7 +31,7 @@ export default function Appointments({ canManage }: { canManage: boolean }) {
       {rows.length === 0 ? <p className="empty">No appointments on this day.</p> : (
         <table className="table">
           <thead>
-            <tr><th>Time</th><th>Patient</th><th>Doctor</th><th>Status</th><th>Source</th>{canManage && <th />}</tr>
+            <tr><th>Time</th><th>Patient</th><th>Doctor</th><th>Status</th><th>Source</th>{(canManage || canRecord) && <th />}</tr>
           </thead>
           <tbody>
             {rows.map((a) => (
@@ -41,10 +41,18 @@ export default function Appointments({ canManage }: { canManage: boolean }) {
                 <td>{a.doctor_name}<span className="sub">{a.department_name}</span></td>
                 <td><span className={`chip ${a.status}`}>{a.status.replace("_", " ")}</span></td>
                 <td className="muted">{a.source}</td>
-                {canManage && (
+                {(canManage || canRecord) && (
                   <td className="actions">
-                    {a.status === "booked" && <button className="small" onClick={() => act(() => api.confirm(a.id))}>Confirm</button>}
-                    {(a.status === "booked" || a.status === "confirmed") && (
+                    {canRecord && (a.status === "booked" || a.status === "confirmed") && day <= today() && (
+                      <>
+                        <button className="small" onClick={() => act(() => api.recordOutcome(a.id, "attended"))}>Attended</button>
+                        {new Date(a.starts_at) <= new Date() && (
+                          <button className="small" onClick={() => act(() => api.recordOutcome(a.id, "no_show"))}>No-show</button>
+                        )}
+                      </>
+                    )}
+                    {canManage && a.status === "booked" && <button className="small" onClick={() => act(() => api.confirm(a.id))}>Confirm</button>}
+                    {canManage && (a.status === "booked" || a.status === "confirmed") && (
                       <>
                         <button className="small" onClick={() => setMoving(a)}>Reschedule</button>
                         <button className="small" onClick={() => { setCancelling(a.id); setReason(""); }}>Cancel</button>

@@ -31,3 +31,8 @@ SEE_PRESENCE = frozenset({Role.SUPERVISOR})
 # Break-glass: anyone who normally works with patients. ADMIN and AUDITOR never need patient data.
 BREAK_GLASS = VIEW_PATIENTS
 REVIEW_BREAK_GLASS = frozenset({Role.AUDITOR})
+
+# Phase 3
+MANAGE_SETUP = frozenset({Role.ADMIN})  # departments, doctors and schedules
+RECORD_OUTCOME = frozenset({Role.SUPERVISOR, Role.FRONT_DESK, Role.AGENT, Role.DOCTOR})  # attended / no-show
+MERGE_PATIENTS = frozenset({Role.SUPERVISOR})

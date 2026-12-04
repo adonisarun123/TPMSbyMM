@@ -2,8 +2,10 @@
 
 import uuid
 from datetime import date, datetime, timedelta
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import BaseModel
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
@@ -53,13 +55,15 @@ from mmpms.providers import ProviderError, get_whatsapp
 from mmpms.roles import (
     MANAGE_APPOINTMENTS,
     MANAGE_STAFF,
+    MERGE_PATIENTS,
     READ_AUDIT,
     RECORD_CONSENT,
+    RECORD_OUTCOME,
     VIEW_PATIENTS,
     WORK_CALL_LIST,
     WORK_INBOX,
 )
-from mmpms.services import access, booking, consent
+from mmpms.services import access, booking, consent, patients
 from mmpms.services.booking import PatientDetails
 from mmpms.services.templates import format_time
 
@@ -116,7 +120,8 @@ def search_patients(q: str = Query(min_length=2, max_length=80),
         conditions.append(Patient.id.in_(
             select(PatientContact.patient_id).join(ContactPoint, ContactPoint.id == PatientContact.contact_point_id)
             .where(ContactPoint.value == phone)))
-    rows = db.scalars(select(Patient).where(or_(*conditions)).order_by(Patient.full_name).limit(25)).all()
+    rows = db.scalars(select(Patient).where(or_(*conditions), Patient.merged_into_id.is_(None))
+                      .order_by(Patient.full_name).limit(25)).all()
     audit.record(db, Actor.staff(principal.id), "patient.searched", details={"results": len(rows)})
     return [PatientSummaryOut(id=p.id, mrn=p.mrn, full_name=p.full_name, date_of_birth=p.date_of_birth,
                               phones_masked=_phones(db, p.id),
@@ -143,6 +148,9 @@ def _get_patient(db: Session, patient_id: uuid.UUID) -> Patient:
     patient = db.get(Patient, patient_id)
     if patient is None:
         raise NotFound("patient not found")
+    if patient.merged_into_id:
+        # The screen follows this to the record that was kept.
+        raise Conflict(f"this record was merged into {patient.merged_into_id}", code="merged")
     return patient
 
 
@@ -381,3 +389,29 @@ def audit_log(patient_id: uuid.UUID | None = None, actor_id: str | None = None, 
 @router.get("/staff", response_model=list[StaffOut])
 def staff_list(_: StaffPrincipal = Depends(staff_with(MANAGE_STAFF)), db: Session = DbSession) -> list[StaffUser]:
     return list(db.scalars(select(StaffUser).order_by(StaffUser.full_name)))
+
+
+# ------------------------------------------------------------------ front desk (phase 3)
+class OutcomeIn(BaseModel):
+    outcome: Literal["attended", "no_show"]
+
+
+class MergeIn(BaseModel):
+    into_patient_id: uuid.UUID
+
+
+@router.post("/appointments/{appointment_id}/outcome", response_model=AppointmentOut)
+def record_outcome(appointment_id: uuid.UUID, body: OutcomeIn,
+                   principal: StaffPrincipal = Depends(staff_with(RECORD_OUTCOME)),
+                   db: Session = DbSession) -> AppointmentOut:
+    appointment = booking.get_appointment(db, appointment_id, lock=True)
+    booking.record_outcome(db, appointment, Actor.staff(principal.id), principal.id, body.outcome)
+    return staff_appointment(db, appointment)
+
+
+@router.post("/patients/{patient_id}/merge", response_model=PatientSummaryOut)
+def merge_patient(patient_id: uuid.UUID, body: MergeIn, principal: StaffPrincipal = Depends(staff_with(MERGE_PATIENTS)),
+                  db: Session = DbSession) -> PatientSummaryOut:
+    kept = patients.merge(db, Actor.staff(principal.id), patient_id, body.into_patient_id)
+    return PatientSummaryOut(id=kept.id, mrn=kept.mrn, full_name=kept.full_name, date_of_birth=kept.date_of_birth,
+                             phones_masked=_phones(db, kept.id))

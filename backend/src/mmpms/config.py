@@ -49,6 +49,8 @@ class Settings(BaseSettings):
     exotel_api_token: str = ""
     exotel_subdomain: str = "api.in.exotel.com"  # Mumbai cluster
     exotel_caller_id: str = ""  # the hospital's ExoPhone
+    exotel_reminder_flow_url: str = ""  # the Exotel flow that plays reminder calls
+    voice_retry_minutes: int = 30  # one retry if a reminder call isn't answered
     public_api_url: str = "http://localhost:8000"  # where providers send status callbacks
     # Recordings are only fetched from these URL prefixes (protects against SSRF).
     recording_url_prefixes: Annotated[list[str], NoDecode] = Field(

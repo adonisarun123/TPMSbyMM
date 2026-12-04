@@ -27,5 +27,5 @@ def get_telephony() -> TelephonyProvider:
     s = get_settings()
     if s.telephony_provider == "exotel":
         return ExotelTelephony(s.exotel_sid, s.exotel_api_key, s.exotel_api_token, s.exotel_subdomain,
-                               s.exotel_caller_id, s.telephony_webhook_token)
+                               s.exotel_caller_id, s.telephony_webhook_token, s.exotel_reminder_flow_url)
     return MockTelephony(webhook_token=s.telephony_webhook_token)

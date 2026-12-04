@@ -80,8 +80,22 @@ def store_and_queue_calls(events: list[CallEvent]) -> int:
     return len(ids)
 
 
+def _reminder_script(call_id: str) -> str:
+    with session_scope() as session:
+        return calls.reminder_script(session, call_id)
+
+
+@router.get("/telephony/script", response_class=PlainTextResponse)
+async def telephony_script(request: Request) -> str:
+    """The words Exotel's reminder flow reads out, in the patient's language."""
+    if not get_telephony().verify(request.query_params.get("token"), request.headers):
+        raise Unauthorized("bad token")
+    call_id = request.query_params.get("CallSid") or request.query_params.get("call_id") or ""
+    return await run_in_threadpool(_reminder_script, call_id)
+
+
 @router.api_route("/telephony/{stage}", methods=["GET", "POST"])
-async def telephony(stage: Literal["incoming", "answered", "completed", "agent_missed"],
+async def telephony(stage: Literal["incoming", "answered", "completed", "agent_missed", "keypress"],
                     request: Request) -> dict[str, int]:
     """Exotel calls these with GET query parameters (Passthru) or a form POST (status callbacks).
 

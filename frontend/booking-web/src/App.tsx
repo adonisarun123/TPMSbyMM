@@ -269,7 +269,7 @@ function PhoneCheck({ t, lang, purpose, onVerified }: {
 type DetailsBody = {
   patient: { full_name: string; date_of_birth: string; sex: string; preferred_language: Lang };
   booking_for: "self" | "child" | "family";
-  consent: { whatsapp: boolean; sms: boolean };
+  consent: { whatsapp: boolean; sms: boolean; voice: boolean };
 };
 
 function Details({ t, lang, busy, summary, onBack, onSubmit }: {
@@ -282,6 +282,7 @@ function Details({ t, lang, busy, summary, onBack, onSubmit }: {
   const [language, setLanguage] = useState<Lang>(lang);
   const [whatsapp, setWhatsapp] = useState(false);
   const [sms, setSms] = useState(false);
+  const [voice, setVoice] = useState(false);
   const today = useMemo(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }), []);
 
   return (
@@ -293,7 +294,7 @@ function Details({ t, lang, busy, summary, onBack, onSubmit }: {
         onSubmit({
           patient: { full_name: name, date_of_birth: dob, sex, preferred_language: language },
           booking_for: bookingFor,
-          consent: { whatsapp, sms },
+          consent: { whatsapp, sms, voice },
         });
       }}>
         <fieldset className="segmented">
@@ -335,7 +336,8 @@ function Details({ t, lang, busy, summary, onBack, onSubmit }: {
           <p className="muted">{t.consentHelp}</p>
           <label className="check"><input type="checkbox" checked={whatsapp} onChange={(e) => setWhatsapp(e.target.checked)} />{t.consentWhatsApp}</label>
           <label className="check"><input type="checkbox" checked={sms} onChange={(e) => setSms(e.target.checked)} />{t.consentSms}</label>
-          {bookingFor === "child" && (whatsapp || sms) && <p className="note">{t.guardianNote}</p>}
+          <label className="check"><input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} />{t.consentVoice}</label>
+          {bookingFor === "child" && (whatsapp || sms || voice) && <p className="note">{t.guardianNote}</p>}
         </fieldset>
         <p className="notice">{t.notice}</p>
 
@@ -403,7 +405,7 @@ function Manage({ t, lang }: { t: Strings; lang: Lang }) {
 
       <h2>{t.reminderSettings}</h2>
       <ul className="list">
-        {(["whatsapp", "sms"] as const).map((channel) => (
+        {(["whatsapp", "sms", "voice"] as const).map((channel) => (
           <li key={channel}>
             <div>
               <strong>{t[channel]}</strong>

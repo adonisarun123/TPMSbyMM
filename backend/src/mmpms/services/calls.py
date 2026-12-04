@@ -4,6 +4,7 @@ import dataclasses
 import hashlib
 import logging
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import or_, select
@@ -14,7 +15,7 @@ from mmpms import audit, timeutil
 from mmpms.audit import SYSTEM, Actor
 from mmpms.auth import StaffPrincipal
 from mmpms.config import get_settings
-from mmpms.errors import BadRequest, Conflict
+from mmpms.errors import BadRequest, Conflict, DomainError
 from mmpms.infra import get_recording_store
 from mmpms.models import (
     Appointment,
@@ -31,11 +32,21 @@ from mmpms.models import (
 from mmpms.phone import InvalidPhone, mask_phone, normalize_phone
 from mmpms.providers.factory import get_telephony
 from mmpms.providers.telephony import CallEvent, TelephonyError
-from mmpms.services import booking, presence
+from mmpms.services import booking, presence, reminders
+from mmpms.services.templates import format_date, format_time
 
 log = logging.getLogger(__name__)
 
 STAGE_STATUS = {"incoming": "ringing", "answered": "in_progress"}
+UNANSWERED = ("no_answer", "busy", "failed")
+
+# Read out by Exotel's reminder flow. Only the hospital, date and time, in case someone else answers.
+REMINDER_SCRIPT = {
+    "en": "Hello. This is {hospital} with a reminder of an appointment on {date} at {time}. "
+          "Press 1 to confirm. Press 2 to speak to us about a new time. Press 3 to cancel.",
+    "hi": "नमस्ते। यह {hospital} की ओर से {date} को {time} बजे की अपॉइंटमेंट का रिमाइंडर है। "
+          "पुष्टि के लिए 1 दबाएँ। नए समय के बारे में हमसे बात करने के लिए 2 दबाएँ। रद्द करने के लिए 3 दबाएँ।",
+}
 
 
 # ------------------------------------------------------------------ storing webhook events (api side)
@@ -134,7 +145,7 @@ def apply_event(session: Session, event: CallEvent) -> str:
         if agent:
             call.agent_staff_id = agent.id
             presence.call_answered(agent.id)
-            if call.direction == "inbound":
+            if call.direction == "inbound" or call.purpose == "reminder":  # reminder callers who pressed 2
                 presence.publish(screen_pop(session, call), staff_id=agent.id)
         return "call answered"
 
@@ -144,10 +155,16 @@ def apply_event(session: Session, event: CallEvent) -> str:
             presence.agent_missed(agent.id)
         return "agent missed"
 
+    if event.kind == "keypress":
+        return _reminder_keypress(session, call, event)
+
     if event.kind == "completed":
         call.status = event.status or "completed"
         call.ended_at = now
         call.duration_seconds = event.duration_seconds
+        if call.purpose == "reminder" and call.agent_staff_id is None:
+            # A hang-up after the message counts as reached; only unanswered calls are retried.
+            return after_unanswered_reminder(session, call) if call.status in UNANSWERED else "reminder call reached"
         if call.agent_staff_id:
             presence.call_ended(call.agent_staff_id)
             presence.publish({"type": "call_ended", "call_id": str(call.id)}, staff_id=call.agent_staff_id)
@@ -228,3 +245,79 @@ def fetch_recording(session: Session, job: ScheduledJob) -> None:
                  patient_id=call.patient_id, details={"bytes": len(data), "provider_copy_deleted": deleted})
     job.status, job.result = "done", "stored" + ("; provider copy deleted" if deleted else "")
 
+
+
+# ------------------------------------------------------------------ automated reminder calls
+def start_voice_reminder(session: Session, appointment: Appointment, contact: ContactPoint, patient: Patient,
+                         attempt: int) -> str:
+    settings = get_settings()
+    call = Call(direction="outbound", provider=get_telephony().name, contact_point_id=contact.id,
+                patient_id=patient.id, purpose="reminder", appointment_id=appointment.id, attempt=attempt,
+                status="initiated", started_at=timeutil.now())
+    session.add(call)
+    session.flush()
+    callback = f"{settings.public_api_url}/webhooks/telephony/completed?token={settings.telephony_webhook_token}"
+    try:
+        call.provider_call_id = get_telephony().start_reminder_call(contact.value, callback)
+    except TelephonyError as exc:
+        log.warning("reminder call for appointment %s failed to start: %s", appointment.id, exc)
+        call.status = "failed"
+        return after_unanswered_reminder(session, call)
+    audit.record(session, SYSTEM, "reminder_call.started", entity_type="call", entity_id=call.id,
+                 patient_id=patient.id, details={"attempt": attempt})
+    return f"reminder call placed (attempt {attempt})"
+
+
+def after_unanswered_reminder(session: Session, call: Call) -> str:
+    """No answer or busy: one retry later, then an SMS (or the call list if SMS isn't allowed)."""
+    appointment = session.get(Appointment, call.appointment_id) if call.appointment_id else None
+    if appointment is None or appointment.status not in booking.ACTIVE or appointment.starts_at <= timeutil.now():
+        return "reminder call unanswered; appointment no longer active"
+    if call.attempt < 2:
+        run_at = timeutil.now() + timedelta(minutes=get_settings().voice_retry_minutes)
+        session.execute(
+            pg_insert(ScheduledJob).values(
+                kind="voice_reminder", run_at=run_at, appointment_id=appointment.id, status="pending",
+                payload={"attempt": call.attempt + 1},
+                dedupe_key=f"voice:{appointment.id}:{appointment.starts_at.isoformat()}:{call.attempt + 1}")
+            .on_conflict_do_nothing(index_elements=["dedupe_key"])
+        )
+        return "reminder call unanswered; one retry booked"
+    return "reminder call unanswered twice; " + reminders.send_sms_reminder(session, appointment)
+
+
+def _reminder_keypress(session: Session, call: Call, event: CallEvent) -> str:
+    digits, step = (event.ivr_choice or "").strip(), event.step or "menu"
+    call.keypress = f"{step}:{digits}"[:20]
+    appointment = session.get(Appointment, call.appointment_id, with_for_update=True) if call.appointment_id else None
+    if call.purpose != "reminder" or appointment is None:
+        return "keypress ignored"
+    actor = Actor.patient(call.patient_id)
+    try:
+        if step == "menu" and digits == "1":
+            booking.confirm(session, appointment, actor, source="voice")
+            return "appointment confirmed"
+        if step == "menu" and digits == "2":
+            # The Exotel flow puts the patient through to the agents' queue; this keeps a record.
+            reminders.open_call_task(session, appointment, "reschedule_request")
+            return "reschedule requested"
+        if step == "confirm_cancel" and digits == "3":
+            # Cancelling takes two presses: the flow asks "press 3 again" before sending this step.
+            booking.cancel(session, appointment, actor, "cancelled by the patient on a reminder call")
+            return "appointment cancelled"
+    except DomainError:
+        return "appointment changed"
+    return "no action"
+
+
+def reminder_script(session: Session, provider_call_id: str) -> str:
+    call = session.scalars(select(Call).where(Call.provider_call_id == provider_call_id,
+                                              Call.purpose == "reminder")).first()
+    appointment = session.get(Appointment, call.appointment_id) if call and call.appointment_id else None
+    patient = session.get(Patient, appointment.patient_id) if appointment else None
+    if appointment is None or patient is None:
+        return "Hello. Please call the hospital about your appointment. Thank you."
+    language = patient.preferred_language if patient.preferred_language in REMINDER_SCRIPT else "en"
+    return REMINDER_SCRIPT[language].format(hospital=get_settings().hospital_name,
+                                            date=format_date(appointment.starts_at, language),
+                                            time=format_time(appointment.starts_at))

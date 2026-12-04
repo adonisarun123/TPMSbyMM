@@ -65,6 +65,7 @@ class PatientIn(BaseModel):
 class ReminderConsentIn(BaseModel):
     whatsapp: bool = False
     sms: bool = False
+    voice: bool = False  # automated reminder calls
 
 
 class PublicBookingIn(BaseModel):

@@ -6,7 +6,7 @@ in Hyderabad (`ap-south-2`). The system flows are in [docs/Omnichannel-PMS-Syste
 
 ## What's built
 
-Phase 1 (branch `phase-1/foundation-booking`) and phase 2 (branch `phase-2/telephony`, built on phase 1).
+Three phases, each on its own branch built on the one before: `phase-1/foundation-booking`, `phase-2/telephony`, `phase-3/operations`.
 
 | Area | What's built |
 |---|---|
@@ -20,6 +20,10 @@ Phase 1 (branch `phase-1/foundation-booking`) and phase 2 (branch `phase-2/telep
 | **Phase 2** · Calls | Exotel adapter (and a mock): inbound calls matched to patients, a screen pop on the agent's screen when they pick up, click-to-call that rings the agent first and never shows the patient's number, missed-call handling. |
 | **Phase 2** · Presence | Agent console in the PMS (available, away, on a call, wrap-up) over a WebSocket with heartbeats; silent agents go offline within a minute; Exotel is told who is available; supervisors see a live board. Valkey carries presence and fans events out to every api task. |
 | **Phase 2** · Recordings | Fetched only from the provider's known URLs (SSRF-safe), stored encrypted in S3 with a SHA-256, provider copy deleted where possible; playback through a 5-minute link that is logged before it's issued; agents hear only their own recent calls. |
+| **Phase 3** · Reminder calls | For patients who chose voice and don't use WhatsApp: Exotel calls and reads the hospital, date and time in their language; 1 confirms, 2 reaches an agent (with a screen pop), 3 then 3 again cancels; one retry after 30 minutes, then an SMS. |
+| **Phase 3** · Admin | Staff accounts created, edited, disabled (signed out everywhere at once) and authenticator resets, kept in step with Cognito; departments (with neutral public names for sensitive ones), doctors and weekly hours. |
+| **Phase 3** · Front desk | Mark visits attended or no-show; supervisors merge duplicate patient records (old record points at the one kept). |
+| **Phase 3** · Security | Every sign-in recorded in the audit log; the PMS signs out after 15 minutes without use (10 for admins and auditors); 35 days of point-in-time database restore. |
 | **Phase 2** · Break-glass | Records of patients seen in sensitive departments are restricted (except to that department's doctors); opening one needs a reason and a fresh sign-in, lasts 30 minutes, alerts the privacy officer at once, tags every view in the audit log, and is reviewed by the auditor afterwards. |
 
 ## Repository layout
@@ -37,7 +41,8 @@ infra/
   terraform/        modules/platform + envs/staging and envs/production
   database/         PostgreSQL + Patroni + pgBackRest image
 .github/workflows/  CI and deployment
-docs/               system flows (PDF)
+docs/               system flows (PDF) and runbooks: disaster recovery, incidents,
+                    break-glass review, provider onboarding
 ```
 
 ## Run it locally
@@ -136,7 +141,8 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_cluster.p
 6. When provider accounts exist, put their credentials into the `<name>/providers` secret and set
    `MMPMS_WHATSAPP_PROVIDER=meta`. Replace the `DLT-PLACEHOLDER-*` template IDs with the IDs
    issued on the DLT platform, and register the WhatsApp templates in `mmpms/seed.py` with Meta.
-7. Exotel: in `app_settings` set `MMPMS_TELEPHONY_PROVIDER=exotel`, `MMPMS_EXOTEL_SID`,
+7. Exotel, WhatsApp and DLT: follow [docs/runbooks/provider-onboarding.md](docs/runbooks/provider-onboarding.md).
+   In short, for Exotel: in `app_settings` set `MMPMS_TELEPHONY_PROVIDER=exotel`, `MMPMS_EXOTEL_SID`,
    `MMPMS_EXOTEL_CALLER_ID` (the ExoPhone) and `MMPMS_RECORDING_URL_PREFIXES` (where Exotel serves
    recordings). In the Exotel flow, add Passthru applets calling
    `https://<api host>/webhooks/telephony/incoming`, `/answered` and `/completed`, each with
@@ -159,3 +165,5 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 | Audit log retention | 365 days (minimum 180 for CERT-In) | `audit_retention_days` in Terraform |
 | Who may play call recordings | Supervisors: all; agents: their own calls for 7 days | `PLAY_RECORDINGS` in `backend/src/mmpms/roles.py`, `MMPMS_AGENT_RECORDING_DAYS` |
 | Which records need break-glass | Patients seen in a sensitive department | `backend/src/mmpms/services/access.py` |
+| Reminder call retry | One retry after 30 minutes, then SMS | `MMPMS_VOICE_RETRY_MINUTES` |
+| PMS idle sign-out | 15 minutes (10 for admins and auditors) | `IDLE_MINUTES` in `frontend/pms-web/src/App.tsx` |
