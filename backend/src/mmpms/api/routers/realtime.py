@@ -10,17 +10,18 @@ import asyncio
 import contextlib
 import json
 import logging
-import time
 from collections import defaultdict
 
 import redis.asyncio as aioredis
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from fastapi.concurrency import run_in_threadpool
 
+from mmpms import timeutil
 from mmpms.auth import StaffPrincipal, authenticate_staff
 from mmpms.config import get_settings
 from mmpms.db import session_scope
 from mmpms.errors import DomainError
+from mmpms.models import StaffUser
 from mmpms.roles import SEE_PRESENCE, TAKE_CALLS
 from mmpms.services import presence
 
@@ -45,10 +46,9 @@ class Hub:
         self.supervisors.discard(ws)
 
     async def deliver(self, message: dict) -> None:
+        targets = set(self.agents.get(message.get("staff_id") or "", ()))
         if message.get("supervisors"):
-            targets = set(self.supervisors)
-        else:
-            targets = set(self.agents.get(message.get("staff_id") or "", ()))
+            targets |= self.supervisors  # a set: a supervisor's own socket is sent the event once
         for ws in targets:
             with contextlib.suppress(Exception):
                 await ws.send_json(message["payload"])
@@ -78,6 +78,12 @@ def _authenticate(token: str) -> StaffPrincipal:
         return authenticate_staff(session, token)
 
 
+def _still_allowed(staff_id: object) -> bool:
+    with session_scope() as session:
+        member = session.get(StaffUser, staff_id)
+        return bool(member and member.is_active and member.role in TAKE_CALLS)
+
+
 @router.websocket("/ws/agent")
 async def agent_socket(ws: WebSocket) -> None:
     await ws.accept()
@@ -96,11 +102,22 @@ async def agent_socket(ws: WebSocket) -> None:
         status = await run_in_threadpool(presence.connected, principal.id)
         await ws.send_json({"type": "hello", "status": status, "heartbeat_seconds": 20})
         hub.add(principal, ws)
+        recheck = get_settings().ws_recheck_seconds
         while True:
-            if time.time() >= principal.expires_at:
+            # Wake up at least every `recheck` seconds, even if the client sends nothing, so an expired
+            # token or a disabled account stops receiving screen pops promptly.
+            try:
+                message = await asyncio.wait_for(ws.receive_json(), recheck)
+            except TimeoutError:
+                message = None
+            if timeutil.now().timestamp() >= principal.expires_at:
                 await ws.close(code=4401, reason="session expired")
                 return
-            message = await ws.receive_json()
+            if not await run_in_threadpool(_still_allowed, principal.id):
+                await ws.close(code=4401, reason="account disabled")
+                return
+            if message is None:
+                continue
             kind = message.get("type")
             if kind == "heartbeat":
                 await run_in_threadpool(presence.heartbeat, principal.id)

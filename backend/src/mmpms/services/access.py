@@ -46,6 +46,21 @@ def is_restricted(session: Session, principal: StaffPrincipal, patient_id: uuid.
     return not (principal.role == Role.DOCTOR and principal.department_id in departments)
 
 
+def can_see_department(session: Session, principal: StaffPrincipal, appointment: Appointment,
+                       department: Department) -> bool:
+    """Whether lists may show which doctor and department an appointment is with.
+
+    The department of a sensitive appointment is the sensitive fact, so lists show it only to that
+    department's doctors and to staff holding a break-glass grant for the patient. Everyone else
+    sees the time, the status and that the appointment is restricted.
+    """
+    if not department.is_sensitive:
+        return True
+    if principal.role == Role.DOCTOR and principal.department_id == department.id:
+        return True
+    return active_grant(session, principal.id, appointment.patient_id) is not None
+
+
 def active_grant(session: Session, staff_id: uuid.UUID, patient_id: uuid.UUID) -> AccessGrant | None:
     return session.scalars(
         select(AccessGrant).where(AccessGrant.staff_id == staff_id, AccessGrant.patient_id == patient_id,

@@ -58,7 +58,15 @@ resource "aws_secretsmanager_secret_version" "app" {
 }
 
 # Provider credentials, filled in by hand after sign-up (aws secretsmanager put-secret-value).
-# Terraform creates the placeholders once and never overwrites them.
+# Terraform creates random placeholders once and never overwrites them. They're random, not a fixed
+# word, because the webhook secrets verify what providers send: a guessable value would let anyone
+# forge webhooks until the real one is set.
+resource "random_password" "provider_placeholder" {
+  for_each = toset(["whatsapp_webhook", "sms_webhook", "meta_verify", "meta_access", "exotel_key", "exotel_token"])
+  length   = 40
+  special  = false
+}
+
 resource "aws_secretsmanager_secret" "providers" {
   name       = "${var.name}/providers"
   kms_key_id = aws_kms_key.data.arn
@@ -67,12 +75,12 @@ resource "aws_secretsmanager_secret" "providers" {
 resource "aws_secretsmanager_secret_version" "providers" {
   secret_id = aws_secretsmanager_secret.providers.id
   secret_string = jsonencode({
-    MMPMS_WHATSAPP_WEBHOOK_SECRET = "set-after-provider-signup"
-    MMPMS_SMS_WEBHOOK_SECRET      = "set-after-provider-signup"
-    MMPMS_META_VERIFY_TOKEN       = "set-after-provider-signup"
-    MMPMS_META_ACCESS_TOKEN       = "set-after-provider-signup"
-    MMPMS_EXOTEL_API_KEY          = "set-after-provider-signup"
-    MMPMS_EXOTEL_API_TOKEN        = "set-after-provider-signup"
+    MMPMS_WHATSAPP_WEBHOOK_SECRET = random_password.provider_placeholder["whatsapp_webhook"].result
+    MMPMS_SMS_WEBHOOK_SECRET      = random_password.provider_placeholder["sms_webhook"].result
+    MMPMS_META_VERIFY_TOKEN       = random_password.provider_placeholder["meta_verify"].result
+    MMPMS_META_ACCESS_TOKEN       = random_password.provider_placeholder["meta_access"].result
+    MMPMS_EXOTEL_API_KEY          = random_password.provider_placeholder["exotel_key"].result
+    MMPMS_EXOTEL_API_TOKEN        = random_password.provider_placeholder["exotel_token"].result
   })
   lifecycle {
     ignore_changes = [secret_string]

@@ -235,6 +235,13 @@ resource "aws_ecs_task_definition" "api" {
     memoryReservation = 384
     stopTimeout       = 30
     portMappings      = [{ containerPort = 8000, hostPort = 0, protocol = "tcp" }]
+    healthCheck = {
+      command     = ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live', timeout=2)"]
+      interval    = 30
+      timeout     = 3
+      retries     = 3
+      startPeriod = 20
+    }
     logConfiguration = { logDriver = "awslogs", options = {
       awslogs-group = aws_cloudwatch_log_group.service["api"].name, awslogs-region = data.aws_region.current.name, awslogs-stream-prefix = "api"
     } }

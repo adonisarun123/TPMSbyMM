@@ -9,13 +9,14 @@ from sqlalchemy.exc import DBAPIError
 
 from mmpms import timeutil
 from mmpms.api.main import create_app
+from mmpms.audit import SYSTEM
 from mmpms.db import get_engine, session_scope
 from mmpms.infra import get_queue, get_recording_store
-from mmpms.models import AccessGrant, AuditLog, Call, CallTask, StaffUser
+from mmpms.models import AccessGrant, AuditLog, Call, CallTask, ContactPoint, StaffUser
 from mmpms.providers.factory import get_telephony
-from mmpms.services import presence
+from mmpms.services import consent, presence
 from tests.conftest import drain_queue, staff_headers, tick
-from tests.helpers import book_online
+from tests.helpers import TUESDAY, book_online, doctor_id, slot
 
 TOKEN = "dev-telephony-webhook-token"
 PATIENT_PHONE = "+919876543210"
@@ -95,6 +96,43 @@ def test_recordings_are_only_fetched_from_the_provider(client):
         call = session.scalars(select(Call).where(Call.provider_call_id == "c9")).one()
         assert call.recording_status == "failed"
     assert get_recording_store().objects == {}  # type: ignore[attr-defined]
+
+
+@pytest.mark.parametrize("url", [
+    "https://mock-telephony.local/recordings/c1.mp3",
+])
+def test_recording_urls_on_the_allowed_list_are_accepted(url):
+    from mmpms.services.calls import _allowed_recording_url
+
+    assert _allowed_recording_url(url)
+
+
+@pytest.mark.parametrize("url", [
+    "https://mock-telephony.local@169.254.169.254/recordings/c1.mp3",  # user part looks like the host
+    "https://mock-telephony.local.evil.example/recordings/c1.mp3",
+    "https://mock-telephony.local:8443/recordings/c1.mp3",
+    "https://mock-telephony.local/recordings/../admin",
+    "https://mock-telephony.local/recordings/%2e%2e/admin",
+    "https://mock-telephony.local/recordingsevil/c1.mp3",
+    "http://mock-telephony.local/recordings/c1.mp3",
+    "https://mock-telephony.local\\@169.254.169.254/recordings/c1.mp3",  # a backslash browsers read as /
+])
+def test_recording_urls_that_only_look_allowed_are_refused(url):
+    from mmpms.services.calls import _allowed_recording_url
+
+    assert not _allowed_recording_url(url)
+
+
+def test_answered_event_matches_the_agent_by_provider_agent_id(client):
+    book_online(client)
+    agent = staff_id("agent@mmpms.local")
+    with session_scope() as session:
+        session.get(StaffUser, agent).telephony_agent_id = "exo-agent-17"
+    call_event(client, "incoming", call_id="c11", **{"from": PATIENT_PHONE, "ivr": "1"})
+    call_event(client, "answered", call_id="c11", agent_phone="exo-agent-17")
+    with session_scope() as session:
+        assert session.scalars(select(Call.agent_staff_id).where(Call.provider_call_id == "c11")).one() == agent
+    assert presence.get_status(agent) == "busy"
 
 
 def test_telephony_webhooks_need_the_token_and_are_stored_once(client):
@@ -227,6 +265,25 @@ def test_break_glass_is_reviewed_and_the_grant_cannot_be_rewritten(client):
         connection.execute(text("UPDATE access_grants SET expires_at = expires_at + interval '1 day'"))
 
 
+def test_lists_hide_which_sensitive_department_a_patient_attends(client):
+    _sensitive_patient(client)
+    book_online(client, phone="+919811111111", name="Meera Shah", at=slot(11))  # General Medicine
+    day = {"day": TUESDAY}
+    desk = client.get("/api/appointments", params=day, headers=staff_headers(client, "FRONT_DESK")).json()
+    hidden = next(a for a in desk if a["patient_name"] == "Ravi Kumar")
+    assert hidden["restricted"] is True and hidden["doctor_id"] is None
+    assert "Psychiatry" not in str(desk) and "Sameer" not in str(desk)
+    assert next(a for a in desk if a["patient_name"] == "Meera Shah")["department_name"] == "General Medicine"
+    # Asking for the psychiatrist's own list doesn't reveal it either.
+    by_doctor = client.get("/api/appointments", params={**day, "doctor_id": doctor_id("Dr. Sameer Joshi")},
+                           headers=staff_headers(client, "FRONT_DESK")).json()
+    assert by_doctor == []
+
+    psychiatrist = staff_headers(client, "DOCTOR", email="psychiatrist@mmpms.local")
+    own = client.get("/api/appointments", params=day, headers=psychiatrist).json()
+    assert next(a for a in own if a["patient_name"] == "Ravi Kumar")["department_name"] == "Psychiatry"
+
+
 def test_admins_and_auditors_cannot_break_glass(client):
     patient, _ = _sensitive_patient(client)
     for role in ("ADMIN", "AUDITOR"):
@@ -315,3 +372,73 @@ def test_lost_hang_up_does_not_leave_the_agent_stuck(client):
     with session_scope() as session:
         assert session.scalars(select(Call.status).where(Call.provider_call_id == "c7")).one() == "failed"
     assert presence.get_status(agent) == "away"
+
+
+def test_disabled_agent_socket_is_closed_even_if_the_client_stays_silent():
+    from mmpms.config import get_settings
+
+    get_settings().ws_recheck_seconds = 1
+    try:
+        with TestClient(create_app()) as client:
+            token = staff_headers(client, "AGENT")["Authorization"].split()[1]
+            with client.websocket_connect("/ws/agent") as ws:
+                ws.send_json({"type": "auth", "token": token})
+                assert ws.receive_json()["type"] == "hello"
+                with session_scope() as session:
+                    agent = session.scalars(select(StaffUser).where(StaffUser.email == "agent@mmpms.local")).one()
+                    agent.is_active = False
+                outcome: list[str] = []
+
+                def wait_for_close() -> None:
+                    try:
+                        ws.receive_json()
+                        outcome.append("message")
+                    except Exception:  # noqa: BLE001 - closed by the server
+                        outcome.append("closed")
+
+                reader = threading.Thread(target=wait_for_close, daemon=True)
+                reader.start()
+                reader.join(timeout=8)
+                assert outcome == ["closed"]
+    finally:
+        get_settings().ws_recheck_seconds = 30
+
+
+def test_a_supervisor_gets_their_own_presence_change_once():
+    import asyncio
+    from types import SimpleNamespace
+
+    from mmpms.api.routers.realtime import Hub
+    from mmpms.roles import Role
+
+    class Socket:
+        def __init__(self) -> None:
+            self.sent: list[dict] = []
+
+        async def send_json(self, data: dict) -> None:
+            self.sent.append(data)
+
+    hub, socket = Hub(), Socket()
+    supervisor = SimpleNamespace(id=presence.uuid.uuid4(), role=Role.SUPERVISOR)
+    hub.add(supervisor, socket)
+    pubsub = presence.valkey().pubsub()
+    pubsub.subscribe(presence.CHANNEL)
+    pubsub.get_message(timeout=1)  # subscription confirmation
+    presence.set_status(supervisor.id, "available")
+    published = [m for m in (pubsub.get_message(timeout=1) for _ in range(3)) if m and m["type"] == "message"]
+    assert len(published) == 1
+    asyncio.run(hub.deliver(json.loads(published[0]["data"])))
+    assert socket.sent == [{"type": "presence", "staff_id": str(supervisor.id), "status": "available"}]
+
+
+def test_timeline_shows_consent_changes_made_on_a_shared_phone(client):
+    book_online(client, name="Ravi Kumar", dob="1985-04-12", at=slot(10))
+    with session_scope() as session:
+        contact = session.scalars(select(ContactPoint).where(ContactPoint.value == PATIENT_PHONE)).one()
+        # A STOP from the family phone, not tied to any one patient.
+        consent.record(session, contact_point_id=contact.id, channel="whatsapp", purpose="appointment_reminders",
+                       action="withdrawn", source="whatsapp", actor=SYSTEM, patient_id=None)
+    headers = staff_headers(client, "AGENT")
+    patient = client.get("/api/patients", params={"q": "Ravi"}, headers=headers).json()[0]
+    timeline = client.get(f"/api/patients/{patient['id']}/timeline", headers=headers).json()
+    assert any(item["kind"] == "consent" and "withdrawn" in item["summary"] for item in timeline)

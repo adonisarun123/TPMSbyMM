@@ -4,6 +4,11 @@ Everything runs against mock providers until these are done. Credentials go in t
 `<name>/providers` secret in AWS Secrets Manager; non-secret settings go in `app_settings` in the
 environment's `.tfvars`.
 
+Terraform fills every webhook secret and token with a random value at first apply, so nobody can
+forge provider events before the real values are pasted in. Staging and production refuse to
+start with a known placeholder or a short secret, and production refuses mock providers unless
+`MMPMS_ALLOW_MOCK_PROVIDERS=true` is set for a deliberate partial launch.
+
 ## WhatsApp (Meta Business Solution Provider)
 
 1. Choose a BSP and get a WhatsApp Business number verified for the hospital.

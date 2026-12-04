@@ -6,6 +6,7 @@ import logging
 import uuid
 from datetime import timedelta
 from typing import Any
+from urllib.parse import unquote, urlsplit
 
 from sqlalchemy import or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -22,6 +23,7 @@ from mmpms.models import (
     Call,
     CallTask,
     ContactPoint,
+    Department,
     Doctor,
     Patient,
     PatientContact,
@@ -76,12 +78,20 @@ def _phone(raw: str | None) -> str | None:
         return None
 
 
-def _find_staff_by_phone(session: Session, raw: str | None) -> StaffUser | None:
-    phone = _phone(raw)
-    if not phone:
+def _find_agent(session: Session, raw: str | None) -> StaffUser | None:
+    """The staff member a provider event names, by their provider agent ID or by their phone."""
+    if not raw or not raw.strip():
         return None
-    return session.scalars(select(StaffUser).where(
-        or_(StaffUser.phone == phone, StaffUser.telephony_agent_id == raw), StaffUser.is_active.is_(True))).first()
+    raw = raw.strip()
+    matches = [StaffUser.telephony_agent_id == raw]  # agent IDs are often not phone numbers
+    phone = _phone(raw)
+    if phone:
+        matches.append(StaffUser.phone == phone)
+    return session.scalars(
+        select(StaffUser).where(or_(*matches), StaffUser.is_active.is_(True))
+        .order_by((StaffUser.telephony_agent_id == raw).desc().nulls_last())  # an ID match wins
+        .limit(1)
+    ).first()
 
 
 def _get_or_create_call(session: Session, event: CallEvent) -> Call:
@@ -109,10 +119,13 @@ def screen_pop(session: Session, call: Call) -> dict[str, Any]:
                 Appointment.patient_id == patient.id, Appointment.status.in_(booking.ACTIVE),
                 Appointment.starts_at > timeutil.now()).order_by(Appointment.starts_at).limit(1)).first()
             doctor = session.get(Doctor, upcoming.doctor_id) if upcoming else None
+            department = session.get(Department, upcoming.department_id) if upcoming else None
+            sensitive = bool(department and department.is_sensitive)  # agents are never that department's doctors
             patients.append({
                 "id": str(patient.id), "name": patient.full_name, "mrn": patient.mrn,
                 "next_appointment": {"starts_at": upcoming.starts_at.isoformat(),
-                                     "doctor": doctor.full_name if doctor else None} if upcoming else None,
+                                     "doctor": doctor.full_name if doctor and not sensitive else None,
+                                     "restricted": sensitive} if upcoming else None,
             })
     return {
         "type": "screen_pop", "call_id": str(call.id), "direction": call.direction,
@@ -138,7 +151,7 @@ def apply_event(session: Session, event: CallEvent) -> str:
         return "call ringing"
 
     if event.kind == "answered":
-        agent = _find_staff_by_phone(session, event.agent_phone)
+        agent = _find_agent(session, event.agent_phone)
         if call.contact_point_id is None and call.direction == "inbound" and _phone(event.from_phone):
             call.contact_point_id = booking.get_or_create_phone(session, _phone(event.from_phone) or "").id
         call.status, call.answered_at = "in_progress", call.answered_at or now
@@ -150,7 +163,7 @@ def apply_event(session: Session, event: CallEvent) -> str:
         return "call answered"
 
     if event.kind == "agent_missed":
-        agent = _find_staff_by_phone(session, event.agent_phone)
+        agent = _find_agent(session, event.agent_phone)
         if agent:
             presence.agent_missed(agent.id)
         return "agent missed"
@@ -216,9 +229,31 @@ def click_to_call(session: Session, principal: StaffPrincipal, patient_id: uuid.
 
 # ------------------------------------------------------------------ recordings
 def _allowed_recording_url(url: str) -> bool:
-    # Only fetch from the provider's known recording locations, over HTTPS. This stops a forged
-    # webhook from making the worker request internal addresses (SSRF).
-    return url.startswith("https://") and any(url.startswith(p) for p in get_settings().recording_url_prefixes)
+    """Only fetch from the provider's known recording locations, over HTTPS.
+
+    This stops a forged webhook from making the worker request internal addresses (SSRF). The URL
+    is parsed and compared by host, port and path, so tricks that pass a plain text prefix check
+    (https://allowed.example@evil.example/, https://allowed.example.evil.example/, /../) don't work.
+    """
+    if "\\" in url or any(ord(ch) < 33 for ch in url):
+        return False
+    try:
+        target = urlsplit(url)
+        target_port = target.port
+    except ValueError:
+        return False
+    if target.scheme != "https" or not target.hostname or target.username is not None or target.password is not None:
+        return False
+    segments = unquote(target.path).split("/")
+    if ".." in segments or "." in segments:
+        return False
+    for prefix in get_settings().recording_url_prefixes:
+        allowed = urlsplit(prefix)
+        folder = allowed.path if allowed.path.endswith("/") else allowed.path + "/"
+        if (allowed.scheme == "https" and target.hostname == allowed.hostname and target_port == allowed.port
+                and target.path.startswith(folder)):
+            return True
+    return False
 
 
 def fetch_recording(session: Session, job: ScheduledJob) -> None:

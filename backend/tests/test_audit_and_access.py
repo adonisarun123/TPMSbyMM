@@ -119,3 +119,17 @@ def test_staff_books_reschedules_and_cancels(client):
     cancelled = client.post(f"/api/appointments/{booked['response'].json()['id']}/cancel", headers=headers,
                             json={"reason": "patient called to cancel"})
     assert cancelled.json()["status"] == "cancelled"
+
+
+def test_audit_check_rereads_only_new_files_after_a_clean_check(client, monkeypatch):
+    book_online(client)
+    store = get_audit_store()
+    audit_export.export_next_batch(store)
+    assert audit_export.verify_chain(store).batches_checked == 1
+
+    monkeypatch.setattr(audit_export, "SAMPLE_OLDER_BATCHES", 0)
+    with session_scope() as session:
+        audit.record(session, SYSTEM, "test.later")
+    audit_export.export_next_batch(store)
+    report = audit_export.verify_chain(store)
+    assert report.ok and report.batches_checked == 1  # batch 2 only; batch 1 was checked yesterday

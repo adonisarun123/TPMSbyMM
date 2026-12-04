@@ -101,20 +101,56 @@ def export_next_batch(store: BlobStore) -> ExportedBatch | None:
         return ExportedBatch(batch_no, len(rows), digest, key)
 
 
+SAMPLE_OLDER_BATCHES = 20  # already-verified batches re-read on each check, chosen at random
+
+
 def verify_chain(store: BlobStore) -> VerifyReport:
-    """Recompute every batch from storage and check the chain, gaps and export delay."""
+    """Check the chain, gaps and export delay, re-reading files only where it matters.
+
+    The chain and gap checks use the database records, so they cover every batch each time. Files
+    are re-read from storage for batches added since the last clean check, plus a random sample of
+    older ones: Object Lock already stops those from changing, and the sample catches a lock that
+    was set up wrongly without downloading the whole archive every day.
+    """
     problems: list[str] = []
     with session_scope() as session:
-        batches = session.execute(text(
-            "SELECT batch_no, xid_to::text AS xid_to, sha256, prev_sha256, s3_key, s3_version_id "
-            "FROM audit_exports ORDER BY batch_no"
-        )).all()
-        prev, expected_no = GENESIS, 1
-        for batch in batches:
-            if batch.batch_no != expected_no:
-                problems.append(f"batch {expected_no} is missing")
-            if batch.prev_sha256 != prev:
-                problems.append(f"batch {batch.batch_no} does not follow the previous batch")
+        total, last_no = session.execute(text(
+            "SELECT count(*), coalesce(max(batch_no), 0) FROM audit_exports"
+        )).one()
+        if total != last_no:
+            missing = session.scalars(text(
+                "SELECT n FROM generate_series(1, :last) AS n "
+                "WHERE NOT EXISTS (SELECT 1 FROM audit_exports WHERE batch_no = n) ORDER BY n LIMIT 20"
+            ), {"last": last_no}).all()
+            problems.extend(f"batch {n} is missing" for n in missing)
+        broken = session.scalars(text(
+            """
+            SELECT batch_no FROM (
+                SELECT batch_no, prev_sha256, lag(sha256) OVER (ORDER BY batch_no) AS before
+                  FROM audit_exports) AS chain
+             WHERE prev_sha256 <> coalesce(before, :genesis)
+             ORDER BY batch_no
+            """
+        ), {"genesis": GENESIS}).all()
+        problems.extend(f"batch {n} does not follow the previous batch" for n in broken)
+
+        checkpoint = session.execute(text(
+            "SELECT last_batch_no, last_sha256 FROM audit_verify_state WHERE id = 1"
+        )).first()
+        verified_to = checkpoint.last_batch_no if checkpoint else 0
+        if checkpoint:
+            sealed = session.scalar(text("SELECT sha256 FROM audit_exports WHERE batch_no = :n"),
+                                    {"n": checkpoint.last_batch_no})
+            if sealed != checkpoint.last_sha256:
+                problems.append(f"batch {checkpoint.last_batch_no} no longer matches the last clean check")
+
+        columns = "SELECT batch_no, sha256, prev_sha256, s3_key, s3_version_id FROM audit_exports"
+        to_read = session.execute(text(
+            f"({columns} WHERE batch_no > :after) "  # noqa: S608 - fixed text, values are bound
+            f"UNION ALL ({columns} WHERE batch_no <= :after ORDER BY random() LIMIT :sample) "
+            "ORDER BY batch_no"
+        ), {"after": verified_to, "sample": SAMPLE_OLDER_BATCHES}).all()
+        for batch in to_read:
             try:
                 body = store.get(batch.s3_key, batch.s3_version_id)
             except Exception:  # noqa: BLE001
@@ -122,12 +158,26 @@ def verify_chain(store: BlobStore) -> VerifyReport:
             else:
                 if chain_hash(batch.prev_sha256, body) != batch.sha256:
                     problems.append(f"batch {batch.batch_no} file does not match its hash")
-            prev, expected_no = batch.sha256, batch.batch_no + 1
 
-        xid_from = batches[-1].xid_to if batches else "0"
+        newest = to_read[-1] if to_read else None
+        if not problems and newest is not None and newest.batch_no > verified_to:
+            # Everything up to here is clean: the next check starts after it.
+            session.execute(text(
+                """
+                INSERT INTO audit_verify_state (id, last_batch_no, last_sha256, verified_at)
+                VALUES (1, :n, :sha, :at)
+                ON CONFLICT (id) DO UPDATE
+                   SET last_batch_no = EXCLUDED.last_batch_no, last_sha256 = EXCLUDED.last_sha256,
+                       verified_at = EXCLUDED.verified_at
+                """
+            ), {"n": newest.batch_no, "sha": newest.sha256, "at": timeutil.now()})
+
+        xid_from = session.scalar(text(
+            "SELECT xid_to::text FROM audit_exports ORDER BY batch_no DESC LIMIT 1"
+        )) or "0"
         waiting = session.scalar(text(
             "SELECT count(*) FROM audit_logs WHERE txid >= CAST(:x AS xid8) AND occurred_at < :cutoff"
         ), {"x": xid_from, "cutoff": timeutil.now() - STALE_AFTER})
         if waiting:
             problems.append(f"{waiting} audit entries are older than 15 minutes and not exported")
-    return VerifyReport(len(batches), problems)
+    return VerifyReport(len(to_read), problems)

@@ -5,7 +5,7 @@ from datetime import date
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from mmpms import timeutil
@@ -28,8 +28,8 @@ from mmpms.audit import Actor
 from mmpms.auth import BookingSession, issue_booking_session
 from mmpms.config import get_settings
 from mmpms.context import request_info
-from mmpms.errors import BadRequest, Forbidden
-from mmpms.models import Appointment, Department, Doctor, PatientContact
+from mmpms.errors import BadRequest, Conflict, Forbidden, NotFound
+from mmpms.models import Appointment, ContactPoint, Department, Doctor, PatientContact
 from mmpms.phone import InvalidPhone, mask_phone, normalize_phone
 from mmpms.services import booking, consent, otp
 from mmpms.services.booking import PatientDetails
@@ -46,15 +46,27 @@ def departments(db: Session = DbSession) -> list[Department]:
                            .order_by(Department.name)))
 
 
+def _online_doctor(db: Session, doctor_id: uuid.UUID) -> Doctor:
+    """A doctor patients may book on the website: active, in a department open to online booking."""
+    doctor = db.get(Doctor, doctor_id)
+    department = db.get(Department, doctor.department_id) if doctor else None
+    if doctor is None or not doctor.is_active or department is None or not department.is_bookable_online:
+        raise NotFound("doctor not found")
+    return doctor
+
+
 @router.get("/doctors", response_model=list[DoctorOut])
 def doctors(department_id: uuid.UUID, db: Session = DbSession) -> list[Doctor]:
-    return list(db.scalars(select(Doctor).where(Doctor.department_id == department_id, Doctor.is_active.is_(True))
+    return list(db.scalars(select(Doctor).join(Department, Department.id == Doctor.department_id)
+                           .where(Doctor.department_id == department_id, Doctor.is_active.is_(True),
+                                  Department.is_bookable_online.is_(True))
                            .order_by(Doctor.full_name)))
 
 
 @router.get("/slots", response_model=list[SlotOut])
 def slots(doctor_id: uuid.UUID, day: date, db: Session = DbSession) -> list[SlotOut]:
-    return [SlotOut(starts_at=s, local_time=format_time(s)) for s in booking.available_slots(db, doctor_id, day)]
+    doctor = _online_doctor(db, doctor_id)
+    return [SlotOut(starts_at=s, local_time=format_time(s)) for s in booking.available_slots(db, doctor.id, day)]
 
 
 @router.post("/otp", response_model=OtpRequestOut)
@@ -83,7 +95,16 @@ def verify_otp(body: OtpVerifyIn, db: Session = DbSession) -> OtpVerifyOut | JSO
 @router.post("/appointments", response_model=PublicAppointmentOut, status_code=201)
 def book(body: PublicBookingIn, session_: BookingSession = Depends(booking_session),
          db: Session = DbSession) -> PublicAppointmentOut:
+    _online_doctor(db, body.doctor_id)
     contact = booking.get_or_create_phone(db, session_.phone, verified=True)
+    # One booking at a time per phone, so two requests at once can't both get under the limit.
+    db.execute(select(ContactPoint.id).where(ContactPoint.id == contact.id).with_for_update())
+    upcoming = db.scalar(select(func.count()).select_from(Appointment).where(
+        Appointment.contact_point_id == contact.id, Appointment.source == "web",
+        Appointment.status.in_(booking.ACTIVE), Appointment.starts_at > timeutil.now()))
+    if upcoming >= get_settings().online_bookings_per_phone:
+        raise Conflict("this phone number already has several upcoming bookings; please call the hospital to "
+                       "book more", code="booking_limit")
     details = PatientDetails(full_name=body.patient.full_name, date_of_birth=body.patient.date_of_birth,
                              sex=body.patient.sex, preferred_language=body.patient.preferred_language,
                              relation=RELATION[body.booking_for])

@@ -203,3 +203,22 @@ def test_no_follow_up_after_stop(client):
     timeutil.clock.advance(timedelta(hours=25))
     response = client.post(f"/api/inbox/{message_id}/follow-up", headers=staff_headers(client, "AGENT"))
     assert response.status_code == 409 and response.json()["error"]["code"] == "consent_withdrawn"
+
+
+def test_a_failing_webhook_event_is_retried_five_times_then_left_alone(caplog):
+    from mmpms.worker.handlers import sweep_unprocessed_webhooks
+
+    with session_scope() as session:
+        event = WebhookEvent(provider="meta_whatsapp", event_key="broken-1",
+                             payload={"kind": "status", "not_a_status_field": 1})
+        session.add(event)
+        session.flush()
+        event_id = event.id
+    for _ in range(8):
+        timeutil.clock.advance(timedelta(minutes=3))
+        sweep_unprocessed_webhooks()
+    with session_scope() as session:
+        row = session.get(WebhookEvent, event_id)
+        assert row is not None and row.processed_at is None
+        assert row.attempts == 5 and row.error
+    assert sum("WEBHOOK_EVENT_GAVE_UP" in r.getMessage() for r in caplog.records) == 1

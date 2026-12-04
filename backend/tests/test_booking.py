@@ -1,7 +1,7 @@
 from sqlalchemy import func, select
 
 from mmpms.db import session_scope
-from mmpms.models import Appointment, ConsentEvent, OtpChallenge, Patient, PatientContact, ScheduledJob
+from mmpms.models import Appointment, ConsentEvent, Department, OtpChallenge, Patient, PatientContact, ScheduledJob
 from tests.conftest import IST
 from tests.helpers import TUESDAY, book_online, doctor_id, slot, verify_phone
 
@@ -112,3 +112,28 @@ def test_other_phone_cannot_cancel_someone_elses_booking(client):
 def test_booking_needs_a_verified_phone(client):
     response = client.post("/public/appointments", json={})
     assert response.status_code in (401, 422)
+
+
+def test_one_phone_can_hold_only_a_few_online_bookings(client):
+    first = book_online(client, at=slot(10))
+    assert first["response"].status_code == 201
+    body = {"doctor_id": doctor_id("Dr. Asha Rao"), "booking_for": "self", "notice_version": "2026-12-v1",
+            "patient": {"full_name": "Ravi Kumar", "date_of_birth": "1985-04-12", "sex": "male",
+                        "preferred_language": "en"},
+            "consent": {"whatsapp": True, "sms": True, "voice": False}}
+    for at in (slot(10, 30), slot(11), slot(11, 30)):
+        response = client.post("/public/appointments", headers=first["headers"], json={**body, "starts_at": at})
+        assert response.status_code == 201, response.text
+    refused = client.post("/public/appointments", headers=first["headers"], json={**body, "starts_at": slot(12)})
+    assert refused.status_code == 409 and refused.json()["error"]["code"] == "booking_limit"
+
+
+def test_departments_closed_to_online_booking_cannot_be_booked_online(client):
+    with session_scope() as session:
+        department = session.scalars(select(Department).where(Department.name == "General Medicine")).one()
+        department.is_bookable_online = False
+        department_id = str(department.id)
+    assert client.get("/public/doctors", params={"department_id": department_id}).json() == []
+    slots = client.get("/public/slots", params={"doctor_id": doctor_id("Dr. Asha Rao"), "day": TUESDAY})
+    assert slots.status_code == 404
+    assert book_online(client)["response"].status_code == 404  # Dr. Asha Rao, General Medicine

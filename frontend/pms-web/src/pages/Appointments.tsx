@@ -38,7 +38,8 @@ export default function Appointments({ canManage, canRecord }: { canManage: bool
               <tr key={a.id}>
                 <td className="num">{timeOf(a.starts_at)}</td>
                 <td><Link to={`/patients/${a.patient_id}`}>{a.patient_name}</Link><span className="sub">{a.mrn} · {a.contact_masked}</span></td>
-                <td>{a.doctor_name}<span className="sub">{a.department_name}</span></td>
+                <td>{a.restricted ? <span className="chip restricted-chip">Restricted</span>
+                  : <>{a.doctor_name}<span className="sub">{a.department_name}</span></>}</td>
                 <td><span className={`chip ${a.status}`}>{a.status.replace("_", " ")}</span></td>
                 <td className="muted">{a.source}</td>
                 {(canManage || canRecord) && (
@@ -54,7 +55,7 @@ export default function Appointments({ canManage, canRecord }: { canManage: bool
                     {canManage && a.status === "booked" && <button className="small" onClick={() => act(() => api.confirm(a.id))}>Confirm</button>}
                     {canManage && (a.status === "booked" || a.status === "confirmed") && (
                       <>
-                        <button className="small" onClick={() => setMoving(a)}>Reschedule</button>
+                        {a.doctor_id && <button className="small" onClick={() => setMoving(a)}>Reschedule</button>}
                         <button className="small" onClick={() => { setCancelling(a.id); setReason(""); }}>Cancel</button>
                       </>
                     )}
@@ -80,7 +81,7 @@ export default function Appointments({ canManage, canRecord }: { canManage: bool
         </div>
       )}
 
-      {moving && (
+      {moving?.doctor_id && (
         <div className="panel">
           <h2>Reschedule {moving.patient_name}</h2>
           <p className="muted">Same doctor: {moving.doctor_name}. Reminders are re-planned for the new time.</p>

@@ -23,7 +23,8 @@ def sweep_unprocessed_webhooks(limit: int = 100) -> int:
     with session_scope() as session:
         ids = session.scalars(
             select(WebhookEvent.id)
-            .where(WebhookEvent.processed_at.is_(None), WebhookEvent.received_at < timeutil.now() - SWEEP_AFTER)
+            .where(WebhookEvent.processed_at.is_(None), WebhookEvent.received_at < timeutil.now() - SWEEP_AFTER,
+                   WebhookEvent.attempts < messaging.MAX_EVENT_ATTEMPTS)
             .order_by(WebhookEvent.id).limit(limit)
         ).all()
     done = 0
@@ -32,7 +33,7 @@ def sweep_unprocessed_webhooks(limit: int = 100) -> int:
             messaging.process_event(event_id)
             done += 1
         except Exception:  # noqa: BLE001 - the error is saved on the event
-            log.warning("webhook event %s still failing; the next sweep retries it", event_id)
+            log.warning("webhook event %s still failing", event_id)
             continue
     return done
 

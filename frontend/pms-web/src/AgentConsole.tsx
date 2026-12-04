@@ -7,7 +7,7 @@ type Pop = {
   call_id: string;
   phone_masked: string;
   ivr_choice: string | null;
-  patients: { id: string; name: string; mrn: string; next_appointment: { starts_at: string; doctor: string | null } | null }[];
+  patients: { id: string; name: string; mrn: string; next_appointment: { starts_at: string; doctor: string | null; restricted: boolean } | null }[];
 };
 
 const LABELS: Record<string, string> = {

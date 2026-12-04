@@ -59,7 +59,10 @@ resource "aws_lb_target_group" "api" {
   target_type          = "instance"
   deregistration_delay = 30
   health_check {
-    path                = "/health/ready"
+    # Liveness only. If this checked the database, a 30-second Patroni failover would mark every
+    # api task unhealthy at once and ECS would replace them all mid-failover. The database has
+    # its own alarms.
+    path                = "/health/live"
     healthy_threshold   = 2
     unhealthy_threshold = 3
     interval            = 15
@@ -245,6 +248,9 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
+  # Staff all reach the api from the hospital's one public IP, and Meta and Exotel send every
+  # status callback from a handful of IPs. Those paths get a much higher per-IP limit; the
+  # patient site and everything else keep the tight one.
   rule {
     name     = "general-rate-limit"
     priority = 20
@@ -256,11 +262,59 @@ resource "aws_wafv2_web_acl" "main" {
         limit                 = 3000
         aggregate_key_type    = "IP"
         evaluation_window_sec = 300
+        scope_down_statement {
+          not_statement {
+            statement {
+              regex_match_statement {
+                regex_string = "^/(api|webhooks|ws)/"
+                field_to_match {
+                  uri_path {}
+                }
+                text_transformation {
+                  priority = 0
+                  type     = "NONE"
+                }
+              }
+            }
+          }
+        }
       }
     }
     visibility_config {
       cloudwatch_metrics_enabled = true
       metric_name                = "general-rate-limit"
+      sampled_requests_enabled   = true
+    }
+  }
+
+  rule {
+    name     = "shared-ip-rate-limit"
+    priority = 21
+    action {
+      block {}
+    }
+    statement {
+      rate_based_statement {
+        limit                 = 30000 # about 100 requests a second from the hospital's network
+        aggregate_key_type    = "IP"
+        evaluation_window_sec = 300
+        scope_down_statement {
+          regex_match_statement {
+            regex_string = "^/(api|webhooks|ws)/"
+            field_to_match {
+              uri_path {}
+            }
+            text_transformation {
+              priority = 0
+              type     = "NONE"
+            }
+          }
+        }
+      }
+    }
+    visibility_config {
+      cloudwatch_metrics_enabled = true
+      metric_name                = "shared-ip-rate-limit"
       sampled_requests_enabled   = true
     }
   }

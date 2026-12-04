@@ -5,6 +5,9 @@ from typing import Annotated, Literal
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+# Values that are public (in this repository or its Terraform) and so never count as secrets.
+KNOWN_PLACEHOLDERS = ("change-me", "dev-", "set-after-provider-signup", "placeholder")
+
 
 class Settings(BaseSettings):
     """All runtime settings. Every environment variable is prefixed MMPMS_."""
@@ -34,6 +37,7 @@ class Settings(BaseSettings):
 
     # Providers
     whatsapp_provider: Literal["mock", "meta"] = "mock"
+    allow_mock_providers: bool = False  # production refuses mock providers unless this is set
     sms_provider: Literal["mock"] = "mock"
     whatsapp_webhook_secret: str = "dev-whatsapp-webhook-secret"  # noqa: S105 - development default, refused in production
     sms_webhook_secret: str = "dev-sms-webhook-secret"  # noqa: S105 - development default, refused in production
@@ -63,6 +67,7 @@ class Settings(BaseSettings):
     # Agent presence
     valkey_url: str = "redis://localhost:56379/0"
     heartbeat_timeout_seconds: int = 60
+    ws_recheck_seconds: int = 30  # how often an open agent socket re-checks the token and account
     wrap_up_seconds: int = 45
 
     # Break-glass access
@@ -88,6 +93,7 @@ class Settings(BaseSettings):
     # Booking rules
     booking_lead_minutes: int = 30
     booking_horizon_days: int = 30
+    online_bookings_per_phone: int = 4  # upcoming online bookings one phone may hold (a family)
 
     # Audit export
     audit_export_batch_limit: int = 5000
@@ -115,10 +121,17 @@ class Settings(BaseSettings):
             for name in ("app_secret", "whatsapp_webhook_secret", "sms_webhook_secret", "meta_verify_token",
                          "telephony_webhook_token"):
                 value = getattr(self, name)
-                if value.startswith(("change-me", "dev-")):
+                # Webhook secrets sign what providers send us: a guessable one lets anyone forge events.
+                if value.startswith(KNOWN_PLACEHOLDERS) or len(value) < 24:
                     raise ValueError(f"MMPMS_{name.upper()} must be set to a real secret in {self.env}")
             if self.auth_mode != "cognito":
                 raise ValueError("staff sign-in must use Cognito outside development")
+        if self.env == "production" and not self.allow_mock_providers:
+            mocks = [name for name, value in (("WhatsApp", self.whatsapp_provider), ("SMS", self.sms_provider),
+                                              ("telephony", self.telephony_provider)) if value == "mock"]
+            if mocks:
+                raise ValueError(f"production can't use mock providers ({', '.join(mocks)}); set "
+                                 "MMPMS_ALLOW_MOCK_PROVIDERS=true only for a deliberate partial launch")
         return self
 
     @property

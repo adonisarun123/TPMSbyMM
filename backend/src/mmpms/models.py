@@ -292,6 +292,7 @@ class WebhookEvent(Base):
     received_at: Mapped[datetime] = _created()
     processed_at: Mapped[datetime | None]
     error: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(SmallInteger, default=0)  # failed tries; the sweep stops at 5
 
 
 class AuditLog(Base):

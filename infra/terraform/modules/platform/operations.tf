@@ -60,6 +60,17 @@ resource "aws_cloudwatch_log_metric_filter" "audit_chain" {
   }
 }
 
+resource "aws_cloudwatch_log_metric_filter" "webhook_gave_up" {
+  name           = "${var.name}-webhook-gave-up"
+  log_group_name = aws_cloudwatch_log_group.service["worker"].name
+  pattern        = "\"WEBHOOK_EVENT_GAVE_UP\""
+  metric_transformation {
+    name      = "WebhookEventsGaveUp"
+    namespace = var.name
+    value     = "1"
+  }
+}
+
 resource "aws_cloudwatch_log_metric_filter" "break_glass" {
   for_each       = { BreakGlassGrants = "BREAK_GLASS_ALERT", BreakGlassFrequentUse = "BREAK_GLASS_FREQUENT" }
   name           = "${var.name}-${each.key}"
@@ -96,6 +107,15 @@ locals {
       description = "The daily audit check found a gap or a changed batch."
       namespace   = var.name
       metric      = "AuditChainProblems"
+      dimensions  = {}
+      statistic   = "Sum"
+      threshold   = 0
+      period      = 300
+    }
+    webhook-gave-up = {
+      description = "A provider event failed 5 times and is no longer retried. Check webhook_events.error."
+      namespace   = var.name
+      metric      = "WebhookEventsGaveUp"
       dimensions  = {}
       statistic   = "Sum"
       threshold   = 0

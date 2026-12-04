@@ -48,7 +48,7 @@ def _now() -> float:
 
 
 def publish(payload: dict[str, Any], staff_id: uuid.UUID | None = None, supervisors: bool = False) -> None:
-    """Send a real-time event to one agent's sockets, or to every supervisor's."""
+    """Send a real-time event to one agent's sockets, every supervisor's, or both (each socket once)."""
     message = {"staff_id": str(staff_id) if staff_id else None, "supervisors": supervisors, "payload": payload}
     valkey().publish(CHANNEL, json.dumps(message, default=str))
 
@@ -75,9 +75,9 @@ def set_status(staff_id: uuid.UUID, status: str) -> str:
                               "available": status == "available"})
         except Exception:  # noqa: BLE001 - the status change itself must still happen
             log.exception("could not queue the availability update for %s", staff_id)
-    event = {"type": "presence", "staff_id": str(staff_id), "status": status}
-    publish(event, staff_id=staff_id)
-    publish(event, supervisors=True)
+    # One message for the agent and the supervisors, so a supervisor who also takes calls gets
+    # their own change once, not twice.
+    publish({"type": "presence", "staff_id": str(staff_id), "status": status}, staff_id=staff_id, supervisors=True)
     return status
 
 

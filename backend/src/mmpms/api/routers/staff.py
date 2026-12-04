@@ -198,10 +198,16 @@ def timeline(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_wi
                                              f"({m.status})",
                                      details={"text": m.body_text, "button": m.button_payload,
                                               "fallback": m.fallback_state}))
-    for e in db.scalars(select(ConsentEvent).where(ConsentEvent.patient_id == patient.id)):
+    # Consent belongs to the phone, not the person: a STOP sent from a shared family phone changes
+    # what this patient receives even when it was recorded against nobody or a relative.
+    phones = select(PatientContact.contact_point_id).where(PatientContact.patient_id == patient.id)
+    for e, value in db.execute(select(ConsentEvent, ContactPoint.value)
+                               .join(ContactPoint, ContactPoint.id == ConsentEvent.contact_point_id)
+                               .where(or_(ConsentEvent.patient_id == patient.id,
+                                          ConsentEvent.contact_point_id.in_(phones)))):
         items.append(TimelineItemOut(at=e.created_at, kind="consent",
                                      summary=f"Consent {e.action}: {e.channel}, {e.purpose.replace('_', ' ')}",
-                                     details={"source": e.source}))
+                                     details={"source": e.source, "phone": mask_phone(value)}))
     for t in db.scalars(select(CallTask).where(CallTask.patient_id == patient.id)):
         items.append(TimelineItemOut(at=t.created_at, kind="call_task",
                                      summary=f"Call list: {t.reason.replace('_', ' ')} ({t.status})"))
@@ -229,7 +235,7 @@ def record_consent(patient_id: uuid.UUID, body: StaffConsentIn,
 # ------------------------------------------------------------------ appointments
 @router.get("/appointments", response_model=list[AppointmentOut])
 def list_appointments(day: date, doctor_id: uuid.UUID | None = None, status: str | None = None,
-                      _: StaffPrincipal = Depends(staff_with(VIEW_PATIENTS)),
+                      principal: StaffPrincipal = Depends(staff_with(VIEW_PATIENTS)),
                       db: Session = DbSession) -> list[AppointmentOut]:
     start = timeutil.local_datetime(day, datetime.min.time())
     query = select(Appointment).where(Appointment.starts_at >= start,
@@ -238,7 +244,11 @@ def list_appointments(day: date, doctor_id: uuid.UUID | None = None, status: str
         query = query.where(Appointment.doctor_id == doctor_id)
     if status:
         query = query.where(Appointment.status == status)
-    return [staff_appointment(db, a) for a in db.scalars(query.order_by(Appointment.starts_at))]
+    rows = [staff_appointment(db, a, principal) for a in db.scalars(query.order_by(Appointment.starts_at))]
+    if doctor_id:
+        # Asking for one doctor's list would name the department of every row, masked or not.
+        rows = [row for row in rows if not row.restricted]
+    return rows
 
 
 @router.post("/appointments", response_model=AppointmentOut, status_code=201)
@@ -252,7 +262,7 @@ def create_appointment(body: StaffBookingIn, principal: StaffPrincipal = Depends
     appointment = booking.book(db, doctor_id=body.doctor_id, starts_at=body.starts_at, patient=patient,
                                contact=contact, source=source, actor=Actor.staff(principal.id),
                                staff_id=principal.id)
-    return staff_appointment(db, appointment)
+    return staff_appointment(db, appointment, principal)
 
 
 @router.post("/appointments/{appointment_id}/confirm", response_model=AppointmentOut)
@@ -260,7 +270,7 @@ def confirm(appointment_id: uuid.UUID, principal: StaffPrincipal = Depends(staff
             db: Session = DbSession) -> AppointmentOut:
     appointment = booking.get_appointment(db, appointment_id, lock=True)
     booking.confirm(db, appointment, Actor.staff(principal.id), source="staff")
-    return staff_appointment(db, appointment)
+    return staff_appointment(db, appointment, principal)
 
 
 @router.post("/appointments/{appointment_id}/cancel", response_model=AppointmentOut)
@@ -269,7 +279,7 @@ def cancel(appointment_id: uuid.UUID, body: CancelIn,
            db: Session = DbSession) -> AppointmentOut:
     appointment = booking.get_appointment(db, appointment_id, lock=True)
     booking.cancel(db, appointment, Actor.staff(principal.id), body.reason)
-    return staff_appointment(db, appointment)
+    return staff_appointment(db, appointment, principal)
 
 
 @router.post("/appointments/{appointment_id}/reschedule", response_model=AppointmentOut)
@@ -278,12 +288,12 @@ def reschedule(appointment_id: uuid.UUID, body: RescheduleIn,
                db: Session = DbSession) -> AppointmentOut:
     appointment = booking.get_appointment(db, appointment_id, lock=True)
     booking.reschedule(db, appointment, body.starts_at, Actor.staff(principal.id))
-    return staff_appointment(db, appointment)
+    return staff_appointment(db, appointment, principal)
 
 
 # ------------------------------------------------------------------ call list
 @router.get("/call-tasks", response_model=list[CallTaskOut])
-def call_tasks(status: str = "open", _: StaffPrincipal = Depends(staff_with(WORK_CALL_LIST)),
+def call_tasks(status: str = "open", principal: StaffPrincipal = Depends(staff_with(WORK_CALL_LIST)),
                db: Session = DbSession) -> list[CallTaskOut]:
     out = []
     for task in db.scalars(select(CallTask).where(CallTask.status == status).order_by(CallTask.created_at)):
@@ -292,7 +302,7 @@ def call_tasks(status: str = "open", _: StaffPrincipal = Depends(staff_with(WORK
         assert patient is not None
         out.append(CallTaskOut(id=task.id, reason=task.reason, status=task.status, created_at=task.created_at,
                                patient_id=patient.id, patient_name=patient.full_name, mrn=patient.mrn,
-                               appointment=staff_appointment(db, appointment) if appointment else None))
+                               appointment=staff_appointment(db, appointment, principal) if appointment else None))
     return out
 
 
@@ -442,7 +452,7 @@ def record_outcome(appointment_id: uuid.UUID, body: OutcomeIn,
                    db: Session = DbSession) -> AppointmentOut:
     appointment = booking.get_appointment(db, appointment_id, lock=True)
     booking.record_outcome(db, appointment, Actor.staff(principal.id), principal.id, body.outcome)
-    return staff_appointment(db, appointment)
+    return staff_appointment(db, appointment, principal)
 
 
 @router.post("/patients/{patient_id}/merge", response_model=PatientSummaryOut)

@@ -169,7 +169,7 @@ class AppointmentOut(BaseModel):
     patient_id: uuid.UUID
     patient_name: str
     mrn: str
-    doctor_id: uuid.UUID
+    doctor_id: uuid.UUID | None  # None when restricted
     doctor_name: str
     department_name: str
     starts_at: datetime
@@ -178,6 +178,7 @@ class AppointmentOut(BaseModel):
     source: str
     contact_point_id: uuid.UUID
     contact_masked: str
+    restricted: bool = False  # in a sensitive department this viewer may not see
 
 
 class StaffBookingIn(BaseModel):

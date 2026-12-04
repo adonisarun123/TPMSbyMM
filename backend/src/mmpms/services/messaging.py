@@ -21,6 +21,7 @@ from mmpms.providers import InboundEvent, ProviderError, StatusEvent, get_whatsa
 from mmpms.services import booking, calls, consent, reminders
 
 log = logging.getLogger(__name__)
+MAX_EVENT_ATTEMPTS = 5  # after this the sweep leaves a failing event alone and an alarm fires
 
 STATUS_RANK = {"queued": 0, "sent": 1, "delivered": 2, "read": 3}
 FAILURES = ("failed", "undelivered")
@@ -90,7 +91,13 @@ def process_event(event_id: int) -> None:
         # Keep the error on the event for inspection; re-raise so the queue retries it.
         log.exception("webhook event %s failed", event_id)
         with session_scope() as session:
-            session.execute(update(WebhookEvent).where(WebhookEvent.id == event_id).values(error=str(exc)[:500]))
+            attempts = session.scalar(
+                update(WebhookEvent).where(WebhookEvent.id == event_id)
+                .values(error=str(exc)[:500], attempts=WebhookEvent.attempts + 1)
+                .returning(WebhookEvent.attempts))
+        if attempts == MAX_EVENT_ATTEMPTS:
+            # CloudWatch alarms on this phrase: someone needs to look at the event and fix or skip it.
+            log.error("WEBHOOK_EVENT_GAVE_UP event=%s attempts=%s", event_id, attempts)
         raise
 
 

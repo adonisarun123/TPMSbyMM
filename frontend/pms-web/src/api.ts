@@ -36,9 +36,10 @@ export type Department = { id: string; name: string };
 export type Doctor = { id: string; full_name: string; department_id: string };
 export type Slot = { starts_at: string; local_time: string };
 export type Appointment = {
-  id: string; patient_id: string; patient_name: string; mrn: string; doctor_id: string; doctor_name: string;
+  id: string; patient_id: string; patient_name: string; mrn: string; doctor_id: string | null; doctor_name: string;
   department_name: string; starts_at: string; ends_at: string; status: string; source: string;
   contact_point_id: string; contact_masked: string;
+  restricted: boolean; // a sensitive department: doctor and department are hidden
 };
 export type PatientSummary = {
   id: string; mrn: string; full_name: string; date_of_birth: string | null; phones_masked: string[]; restricted: boolean;

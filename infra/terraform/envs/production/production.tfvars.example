@@ -11,8 +11,13 @@ images = {
   database = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/mmpms-database:REPLACE_WITH_GIT_SHA"
 }
 alert_email = "ops@example-hospital.in"
+# Production refuses to start with a mock WhatsApp, SMS or telephony provider. Until every
+# provider account is live, either keep production switched off or, for a deliberate partial
+# launch, set MMPMS_ALLOW_MOCK_PROVIDERS = "true" so the gap is written down here.
 app_settings = {
-  MMPMS_HOSPITAL_NAME     = "City Hospital"
-  MMPMS_HOSPITAL_PHONE    = "+911234567890"
-  MMPMS_WHATSAPP_PROVIDER = "mock" # "meta" once the WhatsApp account is live
+  MMPMS_HOSPITAL_NAME        = "City Hospital"
+  MMPMS_HOSPITAL_PHONE       = "+911234567890"
+  MMPMS_WHATSAPP_PROVIDER    = "meta"
+  MMPMS_TELEPHONY_PROVIDER   = "exotel"
+  MMPMS_ALLOW_MOCK_PROVIDERS = "true" # SMS has no real adapter yet; remove once it does
 }

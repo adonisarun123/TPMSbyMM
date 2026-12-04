@@ -18,5 +18,6 @@ COPY migrations ./migrations
 
 USER app
 EXPOSE 8000
-HEALTHCHECK --interval=30s --timeout=3s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')" || exit 1
+# No HEALTHCHECK here: the worker and migrations use this image too and serve no HTTP. The api's
+# check is set where the api runs (the ECS task definition and docker-compose.yml).
 CMD ["uvicorn", "mmpms.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "25"]
