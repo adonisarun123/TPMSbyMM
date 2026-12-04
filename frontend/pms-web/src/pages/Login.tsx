@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { api, errorText, StaffMember } from "../api";
-import { AUTH_MODE, setToken, startCognitoLogin } from "../auth";
+import { AUTH_MODE, rememberDevStaff, setToken, startCognitoLogin } from "../auth";
 
 export default function Login({ error }: { error?: string }) {
   const [staff, setStaff] = useState<StaffMember[]>([]);
@@ -18,7 +18,7 @@ export default function Login({ error }: { error?: string }) {
         <p className="muted">Patient Management System for hospital staff.</p>
         {problem && <p className="error" role="alert">{problem}</p>}
         {AUTH_MODE === "cognito" ? (
-          <button className="primary wide" onClick={startCognitoLogin}>Sign in with your hospital account</button>
+          <button className="primary wide" onClick={() => startCognitoLogin()}>Sign in with your hospital account</button>
         ) : (
           <>
             <p className="dev-note">Development sign-in: choose a seeded staff member.</p>
@@ -26,7 +26,8 @@ export default function Login({ error }: { error?: string }) {
               {staff.map((s) => (
                 <li key={s.id}>
                   <button onClick={async () => {
-                    try { setToken((await api.devLogin(s.id)).access_token); } catch (e) { setProblem(errorText(e)); }
+                    try { rememberDevStaff(s.id); setToken((await api.devLogin(s.id)).access_token); }
+                    catch (e) { setProblem(errorText(e)); }
                   }}>
                     <strong>{s.full_name}</strong><span>{s.role.replace("_", " ").toLowerCase()}</span>
                   </button>

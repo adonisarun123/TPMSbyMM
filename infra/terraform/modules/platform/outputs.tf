@@ -26,9 +26,14 @@ output "jobs_queue_url" {
   value = aws_sqs_queue.jobs.url
 }
 
-output "app_secret_arn" {
-  description = "Put provider credentials here after sign-up."
-  value       = aws_secretsmanager_secret.app.arn
+output "providers_secret_arn" {
+  description = "Put WhatsApp, SMS and Exotel credentials here after sign-up."
+  value       = aws_secretsmanager_secret.providers.arn
+}
+
+output "telephony_webhook_base" {
+  description = "Give Exotel these URLs (plus /incoming, /answered, /completed and ?token=<telephony token in the app secret>)."
+  value       = "https://${var.domain.api}/webhooks/telephony"
 }
 
 output "database_ips" {

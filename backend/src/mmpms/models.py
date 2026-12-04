@@ -77,6 +77,9 @@ class StaffUser(Base):
     role: Mapped[str] = mapped_column(Text)
     branch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("branches.id"))
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    phone: Mapped[str | None] = mapped_column(Text)  # rung first for click-to-call
+    telephony_agent_id: Mapped[str | None] = mapped_column(Text)
+    department_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("departments.id"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 
@@ -212,8 +215,51 @@ class ScheduledJob(Base):
     result: Mapped[str | None] = mapped_column(Text)
     last_error: Mapped[str | None] = mapped_column(Text)
     dedupe_key: Mapped[str | None] = mapped_column(Text)
+    call_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("calls.id"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
+
+
+class Call(Base):
+    __tablename__ = "calls"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    direction: Mapped[str] = mapped_column(Text)
+    provider: Mapped[str] = mapped_column(Text)
+    provider_call_id: Mapped[str | None] = mapped_column(Text)
+    contact_point_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("contact_points.id"))
+    patient_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("patients.id"))
+    agent_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
+    status: Mapped[str] = mapped_column(Text)
+    ivr_choice: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime]
+    answered_at: Mapped[datetime | None]
+    ended_at: Mapped[datetime | None]
+    duration_seconds: Mapped[int | None] = mapped_column(Integer)
+    recording_status: Mapped[str] = mapped_column(Text, default="none")
+    recording_key: Mapped[str | None] = mapped_column(Text)
+    recording_sha256: Mapped[str | None] = mapped_column(Text)
+    recording_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class AccessGrant(Base):
+    __tablename__ = "access_grants"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    staff_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("staff_users.id"))
+    patient_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("patients.id"))
+    reason_code: Mapped[str] = mapped_column(Text)
+    reason_text: Mapped[str] = mapped_column(Text)
+    granted_at: Mapped[datetime]
+    expires_at: Mapped[datetime]
+    auth_time: Mapped[datetime]
+    ip: Mapped[str | None] = mapped_column(Text)
+    user_agent: Mapped[str | None] = mapped_column(Text)
+    review_status: Mapped[str] = mapped_column(Text, default="pending")
+    reviewed_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
+    reviewed_at: Mapped[datetime | None]
+    review_note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = _created()
 
 
 class CallTask(Base):

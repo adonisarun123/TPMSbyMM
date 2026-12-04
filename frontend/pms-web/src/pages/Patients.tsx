@@ -32,7 +32,7 @@ export default function Patients({ canCreate }: { canCreate: boolean }) {
           <tbody>
             {rows.map((p) => (
               <tr key={p.id}>
-                <td><Link to={`/patients/${p.id}`}>{p.full_name}</Link></td>
+                <td><Link to={`/patients/${p.id}`}>{p.full_name}</Link>{p.restricted && <span className="chip restricted-chip">Restricted</span>}</td>
                 <td className="mono">{p.mrn}</td>
                 <td>{p.date_of_birth ? dateOf(p.date_of_birth) : "—"}</td>
                 <td className="mono">{p.phones_masked.join(", ")}</td>

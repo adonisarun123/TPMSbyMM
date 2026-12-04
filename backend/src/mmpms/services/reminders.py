@@ -18,7 +18,7 @@ from mmpms import audit, timeutil
 from mmpms.audit import SYSTEM
 from mmpms.config import get_settings
 from mmpms.db import session_scope
-from mmpms.models import Appointment, CallTask, ContactPoint, Message, MessageTemplate, Patient, ScheduledJob
+from mmpms.models import Appointment, Call, CallTask, ContactPoint, Message, MessageTemplate, Patient, ScheduledJob
 from mmpms.providers import ProviderError, get_sms, get_whatsapp
 from mmpms.services import consent
 from mmpms.services.templates import appointment_values, find_template, render
@@ -223,6 +223,10 @@ def handle_job(session: Session, job: ScheduledJob) -> None:
         _run_appointment_message(session, job)
     elif job.kind == "fallback_check":
         _run_fallback(session, job)
+    elif job.kind == "fetch_recording":
+        from mmpms.services.calls import fetch_recording  # imported here: calls depends on this module
+
+        fetch_recording(session, job)
     else:
         job.status, job.result = "failed", f"unknown job kind {job.kind}"
 
@@ -251,6 +255,8 @@ def run_due_jobs(limit: int = 200) -> int:
                 job.last_error = str(exc)[:500]
                 if job.attempts >= MAX_ATTEMPTS:
                     job.status = "failed"
+                    if job.call_id:
+                        session.execute(update(Call).where(Call.id == job.call_id).values(recording_status="failed"))
                 else:
                     job.run_at = now + timedelta(minutes=2 ** job.attempts)
         processed += 1

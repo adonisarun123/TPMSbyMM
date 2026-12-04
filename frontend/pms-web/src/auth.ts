@@ -28,7 +28,23 @@ function base64url(bytes: ArrayBuffer): string {
   return btoa(String.fromCharCode(...new Uint8Array(bytes))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-export async function startCognitoLogin() {
+// Development only: remembered so break-glass can ask for a fresh sign-in.
+let devStaffId: string | null = null;
+export function rememberDevStaff(id: string) {
+  devStaffId = id;
+}
+
+/** Sign in again, for actions that need a recent sign-in (break-glass). */
+export async function signInAgain(): Promise<void> {
+  if (AUTH_MODE === "dev" && devStaffId) {
+    const { api } = await import("./api");
+    setToken((await api.devLogin(devStaffId)).access_token);
+    return;
+  }
+  await startCognitoLogin(true);
+}
+
+export async function startCognitoLogin(forcePrompt = false) {
   const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)).buffer);
   const challenge = base64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   const state = base64url(crypto.getRandomValues(new Uint8Array(16)).buffer);
@@ -43,6 +59,7 @@ export async function startCognitoLogin() {
     code_challenge_method: "S256",
     state,
   });
+  if (forcePrompt) params.set("prompt", "login");
   window.location.assign(`${COGNITO_DOMAIN}/oauth2/authorize?${params}`);
 }
 

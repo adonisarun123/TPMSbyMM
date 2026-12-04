@@ -126,6 +126,33 @@ label { display: flex; flex-direction: column; gap: 4px; font-weight: 500; font-
 .pick button:hover { border-color: var(--accent); background: var(--accent-tint); }
 .pick span { color: var(--muted); font-size: 12px; text-transform: capitalize; }
 
+/* Agent console (phase 2) */
+.console { display: flex; flex-direction: column; gap: 8px; padding: 12px 10px; border-radius: var(--radius); background: rgba(255, 255, 255, 0.06); }
+.console-status { display: flex; align-items: center; gap: 8px; color: #fff; font-weight: 500; }
+.console-btn { background: rgba(255, 255, 255, 0.12); color: #fff; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: var(--radius); padding: 6px 10px; }
+.console-btn:hover { background: rgba(255, 255, 255, 0.2); }
+.console-note { font-size: 12px; margin: 0; color: var(--side-ink); }
+.console-note .link { color: var(--side-ink); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: #8c9a96; flex: none; }
+.dot.available { background: #2fbf71; }
+.dot.busy { background: #e5484d; }
+.dot.wrap_up { background: #f5a623; }
+.dot.away { background: #8c9a96; }
+.pop { position: fixed; top: 16px; right: 16px; width: min(380px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); border: 2px solid var(--accent); border-radius: 12px; padding: 14px 16px; box-shadow: 0 12px 32px rgba(15, 42, 39, 0.25); z-index: 20; }
+.pop-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.pop ul { list-style: none; padding: 0; margin: 10px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.pop .muted { margin: 4px 0 0; }
+.restricted { border-color: var(--warn); }
+.restricted h1 { color: var(--warn); }
+.restricted-chip { margin-left: 8px; background: var(--warn-tint); color: var(--warn); }
+.counts { display: flex; gap: 8px; flex-wrap: wrap; }
+.count { padding: 4px 10px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); font-size: 13px; }
+.status { display: inline-flex; align-items: center; gap: 8px; }
+.review { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+.review input { flex: 1 1 140px; }
+.danger-outline { color: var(--danger); border-color: var(--danger); }
+audio { height: 32px; max-width: 260px; }
+
 @media (max-width: 800px) {
   .shell { grid-template-columns: 1fr; }
   .side { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 12px; }

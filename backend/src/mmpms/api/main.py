@@ -1,11 +1,14 @@
+import asyncio
+import contextlib
 import logging
+from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from mmpms.api.routers import public, staff, webhooks
+from mmpms.api.routers import calls, public, realtime, staff, webhooks
 from mmpms.config import get_settings
 from mmpms.context import RequestInfo, request_info
 from mmpms.db import get_engine
@@ -22,11 +25,23 @@ def _client_ip(request: Request) -> str | None:
     return request.client.host if request.client else None
 
 
+@contextlib.asynccontextmanager
+async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+    listener = asyncio.create_task(realtime.hub.listen())
+    try:
+        yield
+    finally:
+        listener.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listener
+
+
 def create_app() -> FastAPI:
     settings = get_settings()
     app = FastAPI(
         title="Hospital Omnichannel PMS API",
-        version="0.1.0",
+        version="0.2.0",
+        lifespan=lifespan,
         docs_url="/docs" if settings.is_dev else None,
         redoc_url=None,
     )
@@ -62,6 +77,8 @@ def create_app() -> FastAPI:
 
     app.include_router(public.router)
     app.include_router(staff.router)
+    app.include_router(calls.router)
+    app.include_router(realtime.router)
     app.include_router(webhooks.router)
     if settings.is_dev:
         from mmpms.api.routers import dev

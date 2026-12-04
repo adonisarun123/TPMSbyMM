@@ -7,7 +7,7 @@ issues tokens of the same shape for seeded staff.
 
 import uuid
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 import jwt
@@ -30,6 +30,9 @@ class StaffPrincipal:
     full_name: str
     role: Role
     branch_id: uuid.UUID | None
+    department_id: uuid.UUID | None = None
+    auth_time: datetime | None = None  # when they last signed in with password and MFA
+    expires_at: int = 0  # token expiry, unix seconds
 
 
 @dataclass(frozen=True)
@@ -56,6 +59,7 @@ def issue_dev_token(staff: StaffUser, minutes: int = 60) -> str:
         "sub": str(staff.id),
         "token_use": "access",
         "cognito:groups": [staff.role],
+        "auth_time": int(now.timestamp()),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=minutes)).timestamp()),
     }
@@ -107,7 +111,9 @@ def authenticate_staff(session: Session, token: str) -> StaffPrincipal:
         raise Unauthorized("this account is not active")
     if staff.role not in claims.get("cognito:groups", []):
         raise Forbidden("your sign-in group does not match your role")
-    return StaffPrincipal(staff.id, staff.email, staff.full_name, Role(staff.role), staff.branch_id)
+    auth_time = datetime.fromtimestamp(int(claims["auth_time"]), UTC) if claims.get("auth_time") else None
+    return StaffPrincipal(staff.id, staff.email, staff.full_name, Role(staff.role), staff.branch_id,
+                          staff.department_id, auth_time, int(claims["exp"]))
 
 
 def require_role(principal: StaffPrincipal, allowed: frozenset[Role]) -> None:

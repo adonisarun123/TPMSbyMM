@@ -40,7 +40,18 @@ export type Appointment = {
   department_name: string; starts_at: string; ends_at: string; status: string; source: string;
   contact_point_id: string; contact_masked: string;
 };
-export type PatientSummary = { id: string; mrn: string; full_name: string; date_of_birth: string | null; phones_masked: string[] };
+export type PatientSummary = {
+  id: string; mrn: string; full_name: string; date_of_birth: string | null; phones_masked: string[]; restricted: boolean;
+};
+export type CallRow = {
+  id: string; direction: string; status: string; started_at: string; answered_at: string | null; ended_at: string | null;
+  duration_seconds: number | null; phone_masked: string | null; agent_name: string | null; has_recording: boolean;
+};
+export type Grant = {
+  id: string; staff_id: string; staff_name: string; patient_id: string; patient_mrn: string; reason_code: string;
+  reason_text: string; granted_at: string; expires_at: string; review_status: string; review_note: string | null;
+};
+export type PresenceRow = { staff_id: string; name: string; status: string; last_seen: string | null };
 export type ConsentRow = { channel: string; purpose: string; action: string };
 export type Contact = {
   contact_point_id: string; phone_masked: string; relation: string; is_primary: boolean; verified: boolean;
@@ -95,7 +106,19 @@ export const api = {
     return call<AuditEntry[]>(`/api/audit${query ? `?${query}` : ""}`);
   },
   staff: () => call<StaffMember[]>("/api/staff"),
+  startCall: (patientId: string, contactPointId: string) =>
+    post<CallRow>("/api/calls", { patient_id: patientId, contact_point_id: contactPointId }),
+  patientCalls: (patientId: string) => call<CallRow[]>(`/api/patients/${patientId}/calls`),
+  playRecording: (callId: string) => post<{ url: string; expires_in_seconds: number }>(`/api/calls/${callId}/recording`),
+  breakGlass: (patientId: string, reasonCode: string, reasonText: string) =>
+    post<Grant>(`/api/patients/${patientId}/break-glass`, { reason_code: reasonCode, reason_text: reasonText }),
+  grants: (status = "pending") => call<Grant[]>(`/api/break-glass?status=${status}`),
+  reviewGrant: (id: string, outcome: "justified" | "not_justified", note: string) =>
+    post<Grant>(`/api/break-glass/${id}/review`, { outcome, note }),
+  presence: () => call<PresenceRow[]>("/api/presence"),
 };
+
+export const API_BASE = BASE;
 
 export function errorText(error: unknown): string {
   return error instanceof ApiError || error instanceof Error ? error.message : "Something went wrong.";

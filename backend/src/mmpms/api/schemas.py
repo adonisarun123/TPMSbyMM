@@ -114,6 +114,7 @@ class PatientSummaryOut(BaseModel):
     full_name: str
     date_of_birth: date | None
     phones_masked: list[str]
+    restricted: bool = False  # opening the record needs break-glass access
 
 
 class PatientCreateIn(PatientIn):

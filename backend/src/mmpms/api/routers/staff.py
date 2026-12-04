@@ -59,7 +59,7 @@ from mmpms.roles import (
     WORK_CALL_LIST,
     WORK_INBOX,
 )
-from mmpms.services import booking, consent
+from mmpms.services import access, booking, consent
 from mmpms.services.booking import PatientDetails
 from mmpms.services.templates import format_time
 
@@ -119,7 +119,9 @@ def search_patients(q: str = Query(min_length=2, max_length=80),
     rows = db.scalars(select(Patient).where(or_(*conditions)).order_by(Patient.full_name).limit(25)).all()
     audit.record(db, Actor.staff(principal.id), "patient.searched", details={"results": len(rows)})
     return [PatientSummaryOut(id=p.id, mrn=p.mrn, full_name=p.full_name, date_of_birth=p.date_of_birth,
-                              phones_masked=_phones(db, p.id)) for p in rows]
+                              phones_masked=_phones(db, p.id),
+                              restricted=access.is_restricted(db, principal, p.id)
+                              and access.active_grant(db, principal.id, p.id) is None) for p in rows]
 
 
 @router.post("/patients", response_model=PatientSummaryOut, status_code=201)
@@ -148,6 +150,7 @@ def _get_patient(db: Session, patient_id: uuid.UUID) -> Patient:
 def patient_detail(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_with(VIEW_PATIENTS)),
                    db: Session = DbSession) -> PatientDetailOut:
     patient = _get_patient(db, patient_id)
+    grant_id = access.require_access(db, principal, patient.id)
     links = db.execute(select(PatientContact, ContactPoint).join(ContactPoint, ContactPoint.id ==
                                                                  PatientContact.contact_point_id)
                        .where(PatientContact.patient_id == patient.id)).all()
@@ -160,7 +163,7 @@ def patient_detail(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(st
             consents=[ContactConsentOut(channel=c, purpose=p, action=a) for (c, p), a in sorted(state.items())],
         ))
     audit.record(db, Actor.staff(principal.id), "patient.viewed", entity_type="patient", entity_id=patient.id,
-                 patient_id=patient.id)
+                 patient_id=patient.id, grant_id=grant_id)
     return PatientDetailOut(id=patient.id, mrn=patient.mrn, full_name=patient.full_name,
                             date_of_birth=patient.date_of_birth, sex=patient.sex,
                             preferred_language=patient.preferred_language, contacts=contacts)
@@ -170,6 +173,7 @@ def patient_detail(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(st
 def timeline(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_with(VIEW_PATIENTS)),
              db: Session = DbSession) -> list[TimelineItemOut]:
     patient = _get_patient(db, patient_id)
+    grant_id = access.require_access(db, principal, patient.id)
     items: list[TimelineItemOut] = []
     for a in db.scalars(select(Appointment).where(Appointment.patient_id == patient.id)):
         doctor = db.get(Doctor, a.doctor_id)
@@ -193,7 +197,7 @@ def timeline(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_wi
         items.append(TimelineItemOut(at=t.created_at, kind="call_task",
                                      summary=f"Call list: {t.reason.replace('_', ' ')} ({t.status})"))
     audit.record(db, Actor.staff(principal.id), "patient.timeline_viewed", entity_type="patient",
-                 entity_id=patient.id, patient_id=patient.id)
+                 entity_id=patient.id, patient_id=patient.id, grant_id=grant_id)
     return sorted(items, key=lambda i: i.at, reverse=True)
 
 
@@ -202,6 +206,7 @@ def record_consent(patient_id: uuid.UUID, body: StaffConsentIn,
                    principal: StaffPrincipal = Depends(staff_with(RECORD_CONSENT)),
                    db: Session = DbSession) -> list[ContactConsentOut]:
     patient = _get_patient(db, patient_id)
+    access.require_access(db, principal, patient.id)
     linked = db.get(PatientContact, (patient.id, body.contact_point_id))
     if linked is None:
         raise BadRequest("that phone number is not linked to this patient")

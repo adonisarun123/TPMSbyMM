@@ -10,18 +10,26 @@ import CallList from "./pages/CallList";
 import Inbox from "./pages/Inbox";
 import Audit from "./pages/Audit";
 import Staff from "./pages/Staff";
+import Presence from "./pages/Presence";
+import Reviews from "./pages/Reviews";
+import AgentConsole from "./AgentConsole";
 
 // Mirrors backend/src/mmpms/roles.py. The server enforces these; the menu only hides what can't be used.
 const VIEW_PATIENTS: Role[] = ["SUPERVISOR", "AGENT", "FRONT_DESK", "DOCTOR"];
 const CALL_LIST: Role[] = ["SUPERVISOR", "AGENT", "FRONT_DESK"];
 const INBOX: Role[] = ["SUPERVISOR", "AGENT"];
+const TAKE_CALLS: Role[] = ["SUPERVISOR", "AGENT"];
+const CLICK_TO_CALL: Role[] = ["SUPERVISOR", "AGENT", "FRONT_DESK"];
+const PLAY_RECORDINGS: Role[] = ["SUPERVISOR", "AGENT"];
 
 const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/appointments", label: "Appointments", roles: VIEW_PATIENTS },
   { to: "/patients", label: "Patients", roles: VIEW_PATIENTS },
   { to: "/calls", label: "Call list", roles: CALL_LIST },
   { to: "/inbox", label: "WhatsApp inbox", roles: INBOX },
+  { to: "/agents", label: "Agents", roles: ["SUPERVISOR"] },
   { to: "/audit", label: "Audit log", roles: ["AUDITOR"] },
+  { to: "/reviews", label: "Break-glass reviews", roles: ["AUDITOR"] },
   { to: "/staff", label: "Staff", roles: ["ADMIN"] },
 ];
 
@@ -61,6 +69,7 @@ export default function App() {
             <NavLink key={item.to} to={item.to} className={({ isActive }) => (isActive ? "nav on" : "nav")}>{item.label}</NavLink>
           ))}
         </nav>
+        {can(TAKE_CALLS) && <AgentConsole />}
         <div className="who">
           <strong>{me.full_name}</strong>
           <span>{ROLE_NAMES[me.role]}</span>
@@ -73,10 +82,12 @@ export default function App() {
           <Route path="/auth/callback" element={<Navigate to={home} replace />} />
           {can(VIEW_PATIENTS) && <Route path="/appointments" element={<Appointments canManage={can(CALL_LIST)} />} />}
           {can(VIEW_PATIENTS) && <Route path="/patients" element={<Patients canCreate={can(CALL_LIST)} />} />}
-          {can(VIEW_PATIENTS) && <Route path="/patients/:id" element={<PatientDetail canManage={can(CALL_LIST)} />} />}
+          {can(VIEW_PATIENTS) && <Route path="/patients/:id" element={<PatientDetail canManage={can(CALL_LIST)} canCall={can(CLICK_TO_CALL)} canPlay={can(PLAY_RECORDINGS)} />} />}
           {can(CALL_LIST) && <Route path="/calls" element={<CallList />} />}
           {can(INBOX) && <Route path="/inbox" element={<Inbox />} />}
           {can(["AUDITOR"]) && <Route path="/audit" element={<Audit />} />}
+          {can(["AUDITOR"]) && <Route path="/reviews" element={<Reviews />} />}
+          {can(["SUPERVISOR"]) && <Route path="/agents" element={<Presence />} />}
           {can(["ADMIN"]) && <Route path="/staff" element={<Staff />} />}
           <Route path="*" element={<Navigate to={home} replace />} />
         </Routes>

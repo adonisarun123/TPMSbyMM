@@ -91,3 +91,9 @@ variable "app_settings" {
   type        = map(string)
   default     = {}
 }
+
+variable "telephony_webhook_cidrs" {
+  description = "Exotel's published IP ranges. When set, the WAF blocks /webhooks/telephony from anywhere else."
+  type        = list(string)
+  default     = []
+}

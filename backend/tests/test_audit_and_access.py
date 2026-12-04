@@ -80,7 +80,7 @@ def test_disabled_staff_are_blocked_immediately(client):
     headers = staff_headers(client, "AGENT")
     assert client.get("/api/me", headers=headers).status_code == 200
     with session_scope() as session:
-        session.scalars(select(StaffUser).where(StaffUser.role == "AGENT")).one().is_active = False
+        session.scalars(select(StaffUser).where(StaffUser.email == "agent@mmpms.local")).one().is_active = False
     assert client.get("/api/me", headers=headers).status_code == 401
 
 

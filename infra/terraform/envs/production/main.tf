@@ -52,6 +52,8 @@ module "platform" {
   app_instance_count   = 2
   audit_retention_days = var.audit_retention_days
   app_settings         = var.app_settings
+
+  telephony_webhook_cidrs = var.telephony_webhook_cidrs
 }
 
 variable "domain" {
@@ -70,12 +72,17 @@ variable "app_settings" {
   type    = map(string)
   default = {}
 }
+variable "telephony_webhook_cidrs" {
+  description = "Exotel's IP ranges; leave empty until Exotel confirms them."
+  type        = list(string)
+  default     = []
+}
 
 output "platform" {
   value = {
-    load_balancer_dns = module.platform.load_balancer_dns
-    cognito           = module.platform.cognito
-    ecs               = module.platform.ecs
-    app_secret_arn    = module.platform.app_secret_arn
+    load_balancer_dns    = module.platform.load_balancer_dns
+    cognito              = module.platform.cognito
+    ecs                  = module.platform.ecs
+    providers_secret_arn = module.platform.providers_secret_arn
   }
 }

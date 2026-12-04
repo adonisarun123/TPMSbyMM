@@ -5,6 +5,8 @@ All real work happens in the worker, so a slow database never makes a provider r
 
 import json
 import logging
+from typing import Literal
+from urllib.parse import parse_qsl
 
 from fastapi import APIRouter, Request
 from fastapi.concurrency import run_in_threadpool
@@ -16,7 +18,9 @@ from mmpms.errors import BadRequest, Forbidden, Unauthorized
 from mmpms.infra import get_queue
 from mmpms.providers import get_sms, get_whatsapp
 from mmpms.providers.base import InboundEvent, StatusEvent
-from mmpms.services import messaging
+from mmpms.providers.factory import get_telephony
+from mmpms.providers.telephony import CallEvent
+from mmpms.services import calls, messaging
 
 log = logging.getLogger(__name__)
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
@@ -64,3 +68,38 @@ def whatsapp_verify(request: Request) -> str:
 async def sms(request: Request) -> dict[str, int]:
     provider = get_sms()
     return await _receive(request, provider.name, provider.verify_signature, provider.parse_webhook)
+
+
+# ------------------------------------------------------------------ telephony
+def store_and_queue_calls(events: list[CallEvent]) -> int:
+    with session_scope() as session:
+        ids = calls.store_events(session, events)
+    queue = get_queue()
+    for event_id in ids:
+        queue.send({"type": "webhook_event", "id": event_id})
+    return len(ids)
+
+
+@router.api_route("/telephony/{stage}", methods=["GET", "POST"])
+async def telephony(stage: Literal["incoming", "answered", "completed", "agent_missed"],
+                    request: Request) -> dict[str, int]:
+    """Exotel calls these with GET query parameters (Passthru) or a form POST (status callbacks).
+
+    Answer quickly and always the same way: the IVR and the emergency option must never wait on us.
+    """
+    provider = get_telephony()
+    if not provider.verify(request.query_params.get("token"), request.headers):
+        raise Unauthorized("bad token")
+    params: dict[str, object] = dict(request.query_params)
+    if request.method == "POST":
+        body = await request.body()
+        if request.headers.get("content-type", "").startswith("application/json"):
+            try:
+                params.update(json.loads(body or b"{}"))
+            except ValueError as exc:
+                raise BadRequest("body is not JSON") from exc
+        else:
+            params.update(dict(parse_qsl(body.decode("utf-8", "replace"))))
+    params.pop("token", None)
+    stored = await run_in_threadpool(store_and_queue_calls, provider.parse(stage, params))
+    return {"stored": stored}

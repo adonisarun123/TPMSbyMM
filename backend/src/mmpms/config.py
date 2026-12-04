@@ -41,6 +41,32 @@ class Settings(BaseSettings):
     meta_access_token: str = ""
     meta_graph_version: str = "v21.0"
 
+    # Telephony (phase 2)
+    telephony_provider: Literal["mock", "exotel"] = "mock"
+    telephony_webhook_token: str = "dev-telephony-webhook-token"  # noqa: S105 - development default, refused in production
+    exotel_sid: str = ""
+    exotel_api_key: str = ""
+    exotel_api_token: str = ""
+    exotel_subdomain: str = "api.in.exotel.com"  # Mumbai cluster
+    exotel_caller_id: str = ""  # the hospital's ExoPhone
+    public_api_url: str = "http://localhost:8000"  # where providers send status callbacks
+    # Recordings are only fetched from these URL prefixes (protects against SSRF).
+    recording_url_prefixes: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["https://mock-telephony.local/recordings/"])
+    recordings_bucket: str = "mmpms-recordings"
+    recording_url_seconds: int = 300
+    recording_max_bytes: int = 200 * 1024 * 1024
+    agent_recording_days: int = 7  # agents may replay their own calls for this long
+
+    # Agent presence
+    valkey_url: str = "redis://localhost:56379/0"
+    heartbeat_timeout_seconds: int = 60
+    wrap_up_seconds: int = 45
+
+    # Break-glass access
+    break_glass_minutes: int = 30
+    break_glass_reauth_minutes: int = 5
+
     # Messaging rules. Times are in the hospital's time zone.
     hospital_name: str = "City Hospital"
     hospital_phone: str = "+911234567890"
@@ -66,7 +92,7 @@ class Settings(BaseSettings):
 
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:5173", "http://localhost:5174"])
 
-    @field_validator("cors_origins", "reminder_offsets_hours", mode="before")
+    @field_validator("cors_origins", "reminder_offsets_hours", "recording_url_prefixes", mode="before")
     @classmethod
     def _split_csv(cls, value: object) -> object:
         if isinstance(value, str):
@@ -84,7 +110,8 @@ class Settings(BaseSettings):
     def _no_dev_secrets_outside_dev(self) -> "Settings":
         if self.env in ("staging", "production"):
             # dev_jwt_secret is not checked: development tokens are never accepted outside dev.
-            for name in ("app_secret", "whatsapp_webhook_secret", "sms_webhook_secret", "meta_verify_token"):
+            for name in ("app_secret", "whatsapp_webhook_secret", "sms_webhook_secret", "meta_verify_token",
+                         "telephony_webhook_token"):
                 value = getattr(self, name)
                 if value.startswith(("change-me", "dev-")):
                     raise ValueError(f"MMPMS_{name.upper()} must be set to a real secret in {self.env}")

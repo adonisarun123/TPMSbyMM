@@ -18,7 +18,7 @@ from mmpms.db import session_scope
 from mmpms.errors import DomainError
 from mmpms.models import Appointment, ContactPoint, Message, Patient, PatientContact, ScheduledJob, WebhookEvent
 from mmpms.providers import InboundEvent, ProviderError, StatusEvent, get_whatsapp
-from mmpms.services import booking, consent, reminders
+from mmpms.services import booking, calls, consent, reminders
 
 log = logging.getLogger(__name__)
 
@@ -81,6 +81,8 @@ def process_event(event_id: int) -> None:
             channel = "sms" if row.provider.endswith("sms") else "whatsapp"
             if kind == "status":
                 apply_status(session, channel, StatusEvent(**data))
+            elif kind == "call":
+                calls.process_event(session, data["event"])
             else:
                 handle_inbound(session, InboundEvent(**data))
             row.processed_at = timeutil.now()

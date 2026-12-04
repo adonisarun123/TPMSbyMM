@@ -33,12 +33,15 @@ DOCTORS = [
 ]
 
 STAFF = [
-    ("admin@mmpms.local", "Anita Admin", "ADMIN"),
-    ("supervisor@mmpms.local", "Suresh Supervisor", "SUPERVISOR"),
-    ("agent@mmpms.local", "Aarti Agent", "AGENT"),
-    ("desk@mmpms.local", "Deepak Desk", "FRONT_DESK"),
-    ("doctor@mmpms.local", "Dr. Asha Rao", "DOCTOR"),
-    ("auditor@mmpms.local", "Ishaan Auditor", "AUDITOR"),
+    # email, name, role, desk phone (rung first for click-to-call), department (doctors)
+    ("admin@mmpms.local", "Anita Admin", "ADMIN", None, None),
+    ("supervisor@mmpms.local", "Suresh Supervisor", "SUPERVISOR", "+919800000001", None),
+    ("agent@mmpms.local", "Aarti Agent", "AGENT", "+919800000002", None),
+    ("agent2@mmpms.local", "Arjun Agent", "AGENT", "+919800000003", None),
+    ("desk@mmpms.local", "Deepak Desk", "FRONT_DESK", "+919800000004", None),
+    ("doctor@mmpms.local", "Dr. Asha Rao", "DOCTOR", None, "General Medicine"),
+    ("psychiatrist@mmpms.local", "Dr. Sameer Joshi", "DOCTOR", None, "Psychiatry"),
+    ("auditor@mmpms.local", "Ishaan Auditor", "AUDITOR", None, None),
 ]
 
 
@@ -124,10 +127,19 @@ def run(session: Session) -> None:
                     session.add(DoctorSchedule(doctor_id=doctor.id, weekday=weekday, start_time=time(16, 0),
                                                end_time=time(18, 0), slot_minutes=15))
 
-    for email, full_name, role in STAFF:
-        if session.scalars(select(StaffUser).where(StaffUser.email == email)).first() is None:
-            session.add(StaffUser(email=email, full_name=full_name, role=role, branch_id=branch.id,
-                                  external_sub=f"dev-{role.lower()}", is_active=True))
+    for email, full_name, role, phone, dept_name in STAFF:
+        handle = email.split("@")[0]
+        member = session.scalars(select(StaffUser).where(StaffUser.email == email)).first()
+        if member is None:
+            member = StaffUser(email=email, full_name=full_name, role=role, branch_id=branch.id,
+                               external_sub=f"dev-{handle}", is_active=True)
+            session.add(member)
+        # Fill in fields added in later phases without touching anything already set.
+        member.phone = member.phone or phone
+        if role in ("AGENT", "SUPERVISOR"):
+            member.telephony_agent_id = member.telephony_agent_id or f"agent-{handle}"
+        if dept_name and member.department_id is None:
+            member.department_id = departments[dept_name].id
 
     for key, channel, language, provider_id, body, variables, buttons in TEMPLATES:
         existing = session.scalars(select(MessageTemplate).where(

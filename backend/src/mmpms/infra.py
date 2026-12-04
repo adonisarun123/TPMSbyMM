@@ -13,6 +13,11 @@ import boto3
 from mmpms.config import get_settings
 
 
+def _local_credentials(endpoint_url: str | None) -> dict[str, str]:
+    """Local stand-ins (ElasticMQ, S3Mock) accept any credentials; real AWS uses the task role."""
+    return {"aws_access_key_id": "local", "aws_secret_access_key": "local"} if endpoint_url else {}
+
+
 @dataclass
 class QueueMessage:
     receipt: str
@@ -56,7 +61,8 @@ class SqsQueue:
     def __init__(self, url: str) -> None:
         s = get_settings()
         self._url = url
-        self._client = boto3.client("sqs", region_name=s.aws_region, endpoint_url=s.aws_endpoint_url_sqs)
+        self._client = boto3.client("sqs", region_name=s.aws_region, endpoint_url=s.aws_endpoint_url_sqs,
+                                    **_local_credentials(s.aws_endpoint_url_sqs))
 
     def send(self, body: dict[str, Any]) -> None:
         self._client.send_message(QueueUrl=self._url, MessageBody=json.dumps(body))
@@ -82,6 +88,7 @@ def get_queue() -> JobQueue:
 class BlobStore(Protocol):
     def put(self, key: str, data: bytes, content_type: str) -> str | None: ...
     def get(self, key: str, version_id: str | None = None) -> bytes: ...
+    def presigned_get(self, key: str, seconds: int) -> str: ...
 
 
 class InMemoryBlobStore:
@@ -97,12 +104,18 @@ class InMemoryBlobStore:
         versions = self.objects[key]
         return versions[int(version_id) - 1] if version_id else versions[-1]
 
+    def presigned_get(self, key: str, seconds: int) -> str:
+        if key not in self.objects:
+            raise KeyError(key)
+        return f"memory://{key}?expires_in={seconds}"
+
 
 class S3BlobStore:
     def __init__(self, bucket: str) -> None:
         s = get_settings()
         self._bucket = bucket
-        self._client = boto3.client("s3", region_name=s.aws_region, endpoint_url=s.aws_endpoint_url_s3)
+        self._client = boto3.client("s3", region_name=s.aws_region, endpoint_url=s.aws_endpoint_url_s3,
+                                    **_local_credentials(s.aws_endpoint_url_s3))
 
     def put(self, key: str, data: bytes, content_type: str) -> str | None:
         # Retention comes from the bucket's default Object Lock rule, set in Terraform.
@@ -116,6 +129,21 @@ class S3BlobStore:
         if version_id:
             kwargs["VersionId"] = version_id
         return self._client.get_object(**kwargs)["Body"].read()
+
+    def presigned_get(self, key: str, seconds: int) -> str:
+        # Signed with the api's role, which alone can decrypt recordings. Played inline, never cached.
+        return self._client.generate_presigned_url("get_object", ExpiresIn=seconds, Params={
+            "Bucket": self._bucket, "Key": key,
+            "ResponseContentDisposition": "inline", "ResponseCacheControl": "no-store",
+        })
+
+
+@lru_cache
+def get_recording_store() -> BlobStore:
+    s = get_settings()
+    if s.queue_backend == "memory":
+        return InMemoryBlobStore()
+    return S3BlobStore(s.recordings_bucket)
 
 
 @lru_cache

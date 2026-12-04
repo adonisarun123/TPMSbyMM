@@ -203,6 +203,48 @@ resource "aws_wafv2_web_acl" "main" {
     }
   }
 
+  dynamic "rule" {
+    for_each = length(var.telephony_webhook_cidrs) > 0 ? [1] : []
+    content {
+      name     = "telephony-webhooks-from-provider-only"
+      priority = 5
+      action {
+        block {}
+      }
+      statement {
+        and_statement {
+          statement {
+            byte_match_statement {
+              search_string         = "/webhooks/telephony"
+              positional_constraint = "STARTS_WITH"
+              field_to_match {
+                uri_path {}
+              }
+              text_transformation {
+                priority = 0
+                type     = "NONE"
+              }
+            }
+          }
+          statement {
+            not_statement {
+              statement {
+                ip_set_reference_statement {
+                  arn = aws_wafv2_ip_set.telephony[0].arn
+                }
+              }
+            }
+          }
+        }
+      }
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "telephony-webhooks-from-provider-only"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
   rule {
     name     = "general-rate-limit"
     priority = 20
@@ -233,4 +275,12 @@ resource "aws_wafv2_web_acl" "main" {
 resource "aws_wafv2_web_acl_association" "alb" {
   resource_arn = aws_lb.main.arn
   web_acl_arn  = aws_wafv2_web_acl.main.arn
+}
+
+resource "aws_wafv2_ip_set" "telephony" {
+  count              = length(var.telephony_webhook_cidrs) > 0 ? 1 : 0
+  name               = "${var.name}-telephony-provider"
+  scope              = "REGIONAL"
+  ip_address_version = "IPV4"
+  addresses          = var.telephony_webhook_cidrs
 }

@@ -4,6 +4,7 @@ from mmpms.config import get_settings
 from mmpms.providers.base import SmsProvider, WhatsAppProvider
 from mmpms.providers.meta_whatsapp import MetaWhatsApp
 from mmpms.providers.mock import MockSms, MockWhatsApp
+from mmpms.providers.telephony import ExotelTelephony, MockTelephony, TelephonyProvider
 
 
 @lru_cache
@@ -19,3 +20,12 @@ def get_whatsapp() -> WhatsAppProvider:
 def get_sms() -> SmsProvider:
     # Only the mock exists until the SMS gateway is chosen; add its adapter here.
     return MockSms(get_settings().sms_webhook_secret)
+
+
+@lru_cache
+def get_telephony() -> TelephonyProvider:
+    s = get_settings()
+    if s.telephony_provider == "exotel":
+        return ExotelTelephony(s.exotel_sid, s.exotel_api_key, s.exotel_api_token, s.exotel_subdomain,
+                               s.exotel_caller_id, s.telephony_webhook_token)
+    return MockTelephony(webhook_token=s.telephony_webhook_token)

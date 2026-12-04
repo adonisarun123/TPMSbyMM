@@ -7,6 +7,8 @@ os.environ["MMPMS_ENV"] = "test"
 os.environ["MMPMS_QUEUE_BACKEND"] = "memory"
 os.environ["MMPMS_AUTH_MODE"] = "dev"
 os.environ["MMPMS_WHATSAPP_PROVIDER"] = "mock"
+os.environ["MMPMS_TELEPHONY_PROVIDER"] = "mock"
+os.environ.setdefault("MMPMS_VALKEY_URL", "redis://localhost:56379/1")  # db 1: never the dev data in db 0
 
 from collections.abc import Iterator  # noqa: E402
 from datetime import datetime  # noqa: E402
@@ -23,10 +25,12 @@ from mmpms import timeutil  # noqa: E402
 from mmpms.api.main import create_app  # noqa: E402
 from mmpms.config import get_settings  # noqa: E402
 from mmpms.db import get_engine, session_scope  # noqa: E402
-from mmpms.infra import get_audit_store, get_queue  # noqa: E402
+from mmpms.infra import get_audit_store, get_queue, get_recording_store  # noqa: E402
 from mmpms.models import StaffUser  # noqa: E402
 from mmpms.providers import get_sms, get_whatsapp  # noqa: E402
+from mmpms.providers.factory import get_telephony  # noqa: E402
 from mmpms.seed import run as seed  # noqa: E402
+from mmpms.services import presence  # noqa: E402
 from mmpms.worker.handlers import dispatch  # noqa: E402
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -62,6 +66,13 @@ def clean_state(database: None) -> Iterator[None]:
     get_sms().sent.clear()  # type: ignore[attr-defined]
     get_queue().clear()  # type: ignore[attr-defined]
     get_audit_store().objects.clear()  # type: ignore[attr-defined]
+    get_recording_store().objects.clear()  # type: ignore[attr-defined]
+    telephony = get_telephony()
+    telephony.connected.clear()  # type: ignore[attr-defined]
+    telephony.availability.clear()  # type: ignore[attr-defined]
+    telephony.deleted.clear()  # type: ignore[attr-defined]
+    telephony.fail_downloads = False  # type: ignore[attr-defined]
+    presence.valkey().flushdb()
     yield
     timeutil.clock.set(None)
 
@@ -71,9 +82,15 @@ def client() -> TestClient:
     return TestClient(create_app())
 
 
-def staff_headers(client: TestClient, role: str) -> dict[str, str]:
+DEFAULT_STAFF = {"ADMIN": "admin", "SUPERVISOR": "supervisor", "AGENT": "agent", "FRONT_DESK": "desk",
+                 "DOCTOR": "doctor", "AUDITOR": "auditor"}
+
+
+def staff_headers(client: TestClient, role: str, email: str | None = None) -> dict[str, str]:
+    """Sign in as the role's default seeded staff member, or as a specific email."""
+    email = email or f"{DEFAULT_STAFF[role]}@mmpms.local"
     with session_scope() as session:
-        member = session.scalars(select(StaffUser).where(StaffUser.role == role)).first()
+        member = session.scalars(select(StaffUser).where(StaffUser.role == role, StaffUser.email == email)).first()
         assert member is not None
         staff_id = str(member.id)
     token = client.post("/dev/login", json={"staff_id": staff_id}).json()["access_token"]

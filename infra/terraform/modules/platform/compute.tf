@@ -118,7 +118,7 @@ resource "aws_iam_role_policy" "execution_secrets" {
   policy = jsonencode({
     Version = "2012-10-17"
     Statement = [
-      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.app.arn] },
+      { Effect = "Allow", Action = ["secretsmanager:GetSecretValue"], Resource = [aws_secretsmanager_secret.app.arn, aws_secretsmanager_secret.providers.arn] },
       { Effect = "Allow", Action = ["kms:Decrypt"], Resource = [aws_kms_key.data.arn] },
     ]
   })
@@ -136,6 +136,8 @@ resource "aws_iam_role_policy" "api" {
     Statement = [
       { Effect = "Allow", Action = ["sqs:SendMessage"], Resource = [aws_sqs_queue.jobs.arn] },
       { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = [aws_kms_key.data.arn] },
+      # Only the api can read recordings, to sign short-lived playback links.
+      { Effect = "Allow", Action = ["s3:GetObject"], Resource = ["${aws_s3_bucket.data.arn}/recordings/*"] },
     ]
   })
 }
@@ -155,6 +157,8 @@ resource "aws_iam_role_policy" "worker" {
         Action   = ["sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:ChangeMessageVisibility", "sqs:GetQueueAttributes", "sqs:SendMessage"]
         Resource = [aws_sqs_queue.jobs.arn]
       },
+      # Recordings: write only. The worker can't play them back.
+      { Effect = "Allow", Action = ["s3:PutObject"], Resource = ["${aws_s3_bucket.data.arn}/recordings/*"] },
       # Sealed audit batches: write and read back for the daily check. No delete.
       { Effect = "Allow", Action = ["s3:PutObject", "s3:GetObject", "s3:GetObjectVersion"], Resource = ["${aws_s3_bucket.audit.arn}/audit/*"] },
       { Effect = "Allow", Action = ["kms:GenerateDataKey", "kms:Decrypt"], Resource = [aws_kms_key.data.arn, aws_kms_key.audit.arn] },
@@ -174,17 +178,25 @@ locals {
     MMPMS_JOBS_QUEUE_URL       = aws_sqs_queue.jobs.url
     MMPMS_AWS_REGION           = data.aws_region.current.name
     MMPMS_AUDIT_BUCKET         = aws_s3_bucket.audit.bucket
+    MMPMS_RECORDINGS_BUCKET    = aws_s3_bucket.data.bucket
+    MMPMS_PUBLIC_API_URL       = "https://${var.domain.api}"
     MMPMS_CORS_ORIGINS         = "https://${var.domain.booking},https://${var.domain.pms}"
   }, var.app_settings)
 
-  app_secret_keys = ["MMPMS_APP_SECRET", "MMPMS_DATABASE_URL", "MMPMS_WHATSAPP_WEBHOOK_SECRET",
-  "MMPMS_SMS_WEBHOOK_SECRET", "MMPMS_META_VERIFY_TOKEN", "MMPMS_META_ACCESS_TOKEN"]
+  app_secret_keys = ["MMPMS_APP_SECRET", "MMPMS_DATABASE_URL", "MMPMS_VALKEY_URL", "MMPMS_TELEPHONY_WEBHOOK_TOKEN"]
+  provider_secret_keys = ["MMPMS_WHATSAPP_WEBHOOK_SECRET", "MMPMS_SMS_WEBHOOK_SECRET", "MMPMS_META_VERIFY_TOKEN",
+  "MMPMS_META_ACCESS_TOKEN", "MMPMS_EXOTEL_API_KEY", "MMPMS_EXOTEL_API_TOKEN"]
+
+  provider_secrets = [for k in local.provider_secret_keys : { name = k, valueFrom = "${aws_secretsmanager_secret.providers.arn}:${k}::" }]
 
   backend_container = {
     image       = var.images.backend
     essential   = true
     environment = [for k, v in local.app_environment : { name = k, value = v }]
-    secrets     = [for k in local.app_secret_keys : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }]
+    secrets = concat(
+      [for k in local.app_secret_keys : { name = k, valueFrom = "${aws_secretsmanager_secret.app.arn}:${k}::" }],
+      local.provider_secrets,
+    )
   }
 }
 
@@ -253,10 +265,10 @@ resource "aws_ecs_task_definition" "migrate" {
     name    = "migrate"
     command = ["alembic", "upgrade", "head"]
     memory  = 256
-    secrets = [for k in local.app_secret_keys : {
+    secrets = concat([for k in local.app_secret_keys : {
       name      = k
       valueFrom = "${aws_secretsmanager_secret.app.arn}:${k == "MMPMS_DATABASE_URL" ? "MMPMS_MIGRATE_DATABASE_URL" : k}::"
-    }]
+    }], local.provider_secrets)
     logConfiguration = { logDriver = "awslogs", options = {
       awslogs-group = aws_cloudwatch_log_group.service["migrate"].name, awslogs-region = data.aws_region.current.name, awslogs-stream-prefix = "migrate"
     } }

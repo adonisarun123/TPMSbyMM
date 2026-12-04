@@ -1,0 +1,230 @@
+"""Calls: inbound events from the telephony provider, click-to-call, and recordings."""
+
+import dataclasses
+import hashlib
+import logging
+import uuid
+from typing import Any
+
+from sqlalchemy import or_, select
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.orm import Session
+
+from mmpms import audit, timeutil
+from mmpms.audit import SYSTEM, Actor
+from mmpms.auth import StaffPrincipal
+from mmpms.config import get_settings
+from mmpms.errors import BadRequest, Conflict
+from mmpms.infra import get_recording_store
+from mmpms.models import (
+    Appointment,
+    Call,
+    CallTask,
+    ContactPoint,
+    Doctor,
+    Patient,
+    PatientContact,
+    ScheduledJob,
+    StaffUser,
+    WebhookEvent,
+)
+from mmpms.phone import InvalidPhone, mask_phone, normalize_phone
+from mmpms.providers.factory import get_telephony
+from mmpms.providers.telephony import CallEvent, TelephonyError
+from mmpms.services import booking, presence
+
+log = logging.getLogger(__name__)
+
+STAGE_STATUS = {"incoming": "ringing", "answered": "in_progress"}
+
+
+# ------------------------------------------------------------------ storing webhook events (api side)
+def store_events(session: Session, events: list[CallEvent]) -> list[int]:
+    provider = get_telephony().name
+    ids = []
+    for event in events:
+        new_id = session.scalar(
+            pg_insert(WebhookEvent)
+            .values(provider=provider, event_key=event.event_key,
+                    payload={"kind": "call", "event": dataclasses.asdict(event)})
+            .on_conflict_do_nothing(index_elements=["provider", "event_key"])
+            .returning(WebhookEvent.id)
+        )
+        if new_id is not None:
+            ids.append(new_id)
+    return ids
+
+
+# ------------------------------------------------------------------ applying events (worker side)
+def _phone(raw: str | None) -> str | None:
+    if not raw:
+        return None
+    try:
+        return normalize_phone(raw)
+    except InvalidPhone:
+        return None
+
+
+def _find_staff_by_phone(session: Session, raw: str | None) -> StaffUser | None:
+    phone = _phone(raw)
+    if not phone:
+        return None
+    return session.scalars(select(StaffUser).where(
+        or_(StaffUser.phone == phone, StaffUser.telephony_agent_id == raw), StaffUser.is_active.is_(True))).first()
+
+
+def _get_or_create_call(session: Session, event: CallEvent) -> Call:
+    provider = get_telephony().name
+    session.execute(
+        pg_insert(Call).values(provider=provider, provider_call_id=event.provider_call_id,
+                               direction=event.direction or "inbound", status="ringing", started_at=timeutil.now())
+        .on_conflict_do_nothing(index_elements=["provider", "provider_call_id"],
+                                index_where=Call.provider_call_id.is_not(None))
+    )
+    return session.scalars(select(Call).where(Call.provider == provider,
+                                              Call.provider_call_id == event.provider_call_id)
+                           .with_for_update()).one()
+
+
+def screen_pop(session: Session, call: Call) -> dict[str, Any]:
+    """What the agent sees when they pick up. Never includes the full phone number."""
+    contact = session.get(ContactPoint, call.contact_point_id) if call.contact_point_id else None
+    patients = []
+    if contact:
+        for patient in session.scalars(select(Patient).join(PatientContact, PatientContact.patient_id == Patient.id)
+                                       .where(PatientContact.contact_point_id == contact.id)
+                                       .order_by(Patient.full_name)):
+            upcoming = session.scalars(select(Appointment).where(
+                Appointment.patient_id == patient.id, Appointment.status.in_(booking.ACTIVE),
+                Appointment.starts_at > timeutil.now()).order_by(Appointment.starts_at).limit(1)).first()
+            doctor = session.get(Doctor, upcoming.doctor_id) if upcoming else None
+            patients.append({
+                "id": str(patient.id), "name": patient.full_name, "mrn": patient.mrn,
+                "next_appointment": {"starts_at": upcoming.starts_at.isoformat(),
+                                     "doctor": doctor.full_name if doctor else None} if upcoming else None,
+            })
+    return {
+        "type": "screen_pop", "call_id": str(call.id), "direction": call.direction,
+        "phone_masked": mask_phone(contact.value) if contact else "unknown number",
+        "ivr_choice": call.ivr_choice, "patients": patients,
+    }
+
+
+def apply_event(session: Session, event: CallEvent) -> str:
+    call = _get_or_create_call(session, event)
+    now = timeutil.now()
+
+    if event.kind == "incoming":
+        phone = _phone(event.from_phone)
+        if phone and call.contact_point_id is None:
+            contact = booking.get_or_create_phone(session, phone)
+            call.contact_point_id = contact.id
+            linked = session.scalars(select(PatientContact.patient_id)
+                                     .where(PatientContact.contact_point_id == contact.id)).all()
+            call.patient_id = linked[0] if len(linked) == 1 else None  # never guess on a shared phone
+        call.ivr_choice = event.ivr_choice or call.ivr_choice
+        call.status = STAGE_STATUS["incoming"] if call.status in ("initiated", "ringing") else call.status
+        return "call ringing"
+
+    if event.kind == "answered":
+        agent = _find_staff_by_phone(session, event.agent_phone)
+        if call.contact_point_id is None and call.direction == "inbound" and _phone(event.from_phone):
+            call.contact_point_id = booking.get_or_create_phone(session, _phone(event.from_phone) or "").id
+        call.status, call.answered_at = "in_progress", call.answered_at or now
+        if agent:
+            call.agent_staff_id = agent.id
+            presence.call_answered(agent.id)
+            if call.direction == "inbound":
+                presence.publish(screen_pop(session, call), staff_id=agent.id)
+        return "call answered"
+
+    if event.kind == "agent_missed":
+        agent = _find_staff_by_phone(session, event.agent_phone)
+        if agent:
+            presence.agent_missed(agent.id)
+        return "agent missed"
+
+    if event.kind == "completed":
+        call.status = event.status or "completed"
+        call.ended_at = now
+        call.duration_seconds = event.duration_seconds
+        if call.agent_staff_id:
+            presence.call_ended(call.agent_staff_id)
+            presence.publish({"type": "call_ended", "call_id": str(call.id)}, staff_id=call.agent_staff_id)
+        if event.recording_url and call.recording_status in ("none", "failed"):
+            call.recording_status = "pending"
+            session.execute(
+                pg_insert(ScheduledJob).values(kind="fetch_recording", run_at=now, call_id=call.id,
+                                               payload={"url": event.recording_url},
+                                               dedupe_key=f"recording:{call.id}", status="pending")
+                .on_conflict_do_nothing(index_elements=["dedupe_key"])
+            )
+        if call.direction == "outbound" and call.status in ("no_answer", "busy", "failed") and call.patient_id:
+            session.execute(pg_insert(CallTask).values(patient_id=call.patient_id, reason="outbound_unanswered",
+                                                       status="open").on_conflict_do_nothing())
+        return f"call {call.status}"
+    return "ignored"
+
+
+def process_event(session: Session, event: dict[str, Any]) -> None:
+    apply_event(session, CallEvent(**event))
+
+
+# ------------------------------------------------------------------ click-to-call
+def click_to_call(session: Session, principal: StaffPrincipal, patient_id: uuid.UUID,
+                  contact_point_id: uuid.UUID) -> Call:
+    staff = session.get(StaffUser, principal.id)
+    if staff is None or not staff.phone:
+        raise BadRequest("add your desk or mobile number to your staff profile before calling")
+    if session.get(PatientContact, (patient_id, contact_point_id)) is None:
+        raise BadRequest("that phone number is not linked to this patient")
+    contact = session.get(ContactPoint, contact_point_id)
+    assert contact is not None
+
+    call = Call(direction="outbound", provider=get_telephony().name, contact_point_id=contact.id,
+                patient_id=patient_id, agent_staff_id=staff.id, status="initiated", started_at=timeutil.now())
+    session.add(call)
+    session.flush()
+    settings = get_settings()
+    callback = f"{settings.public_api_url}/webhooks/telephony/completed?token={settings.telephony_webhook_token}"
+    try:
+        # The patient's number is read here on the server; it never goes to the agent's browser.
+        call.provider_call_id = get_telephony().connect_call(staff.phone, contact.value, callback)
+    except TelephonyError as exc:
+        raise Conflict(f"the call could not be started: {exc}", code="call_failed") from exc
+    audit.record(session, Actor.staff(principal.id), "call.started", entity_type="call", entity_id=call.id,
+                 patient_id=patient_id, details={"direction": "outbound"})
+    return call
+
+
+# ------------------------------------------------------------------ recordings
+def _allowed_recording_url(url: str) -> bool:
+    # Only fetch from the provider's known recording locations, over HTTPS. This stops a forged
+    # webhook from making the worker request internal addresses (SSRF).
+    return url.startswith("https://") and any(url.startswith(p) for p in get_settings().recording_url_prefixes)
+
+
+def fetch_recording(session: Session, job: ScheduledJob) -> None:
+    call = session.get(Call, job.call_id, with_for_update=True)
+    if call is None:
+        job.status, job.result = "skipped", "call missing"
+        return
+    url = str(job.payload.get("url", ""))
+    if not _allowed_recording_url(url):
+        call.recording_status = "failed"
+        job.status, job.result = "failed", "recording URL is not on the allowed list"
+        log.warning("refused recording URL for call %s", call.id)
+        return
+
+    settings = get_settings()
+    data = get_telephony().download_recording(url, settings.recording_max_bytes)
+    digest = hashlib.sha256(data).hexdigest()
+    key = f"recordings/{call.started_at:%Y/%m}/{call.id}.mp3"
+    get_recording_store().put(key, data, "audio/mpeg")
+    call.recording_status, call.recording_key = "stored", key
+    call.recording_sha256, call.recording_bytes = digest, len(data)
+    deleted = get_telephony().delete_recording(call.provider_call_id or "")
+    audit.record(session, SYSTEM, "recording.stored", entity_type="call", entity_id=call.id,
+                 patient_id=call.patient_id, details={"bytes": len(data), "provider_copy_deleted": deleted})
+    job.status, job.result = "done", "stored" + ("; provider copy deleted" if deleted else "")
+

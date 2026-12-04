@@ -1,5 +1,5 @@
 # Local development stack.
-#   docker compose up -d                 -> PostgreSQL, SQS (ElasticMQ) and S3 (S3Mock)
+#   docker compose up -d                 -> PostgreSQL, Valkey, SQS (ElasticMQ) and S3 (S3Mock)
 #   docker compose --profile app up -d   -> also runs the api, worker and local scheduler
 services:
   postgres:
@@ -18,6 +18,11 @@ services:
       interval: 3s
       timeout: 3s
       retries: 20
+
+  valkey:
+    image: valkey/valkey:8.0-alpine
+    ports:
+      - "56379:6379"
 
   sqs:
     image: softwaremill/elasticmq-native:1.6.11

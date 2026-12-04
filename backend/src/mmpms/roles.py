@@ -19,3 +19,15 @@ WORK_CALL_LIST = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})
 WORK_INBOX = frozenset({Role.SUPERVISOR, Role.AGENT})
 READ_AUDIT = frozenset({Role.AUDITOR})
 MANAGE_STAFF = frozenset({Role.ADMIN})
+
+# Phase 2
+TAKE_CALLS = frozenset({Role.SUPERVISOR, Role.AGENT})  # agent console, presence, screen pops
+CLICK_TO_CALL = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})
+# Who may play call recordings. Waiting for the client's decision; agents only hear their own
+# calls from the last few days (agent_recording_days), supervisors hear all.
+PLAY_RECORDINGS = frozenset({Role.SUPERVISOR, Role.AGENT})
+PLAY_ALL_RECORDINGS = frozenset({Role.SUPERVISOR})
+SEE_PRESENCE = frozenset({Role.SUPERVISOR})
+# Break-glass: anyone who normally works with patients. ADMIN and AUDITOR never need patient data.
+BREAK_GLASS = VIEW_PATIENTS
+REVIEW_BREAK_GLASS = frozenset({Role.AUDITOR})

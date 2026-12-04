@@ -1,23 +1,44 @@
 import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
-import { api, dateOf, dateTimeOf, errorText, PatientDetail as Detail, TimelineItem } from "../api";
+import { api, ApiError, CallRow, dateOf, dateTimeOf, errorText, PatientDetail as Detail, TimelineItem } from "../api";
+import { signInAgain } from "../auth";
 import SlotPicker from "./SlotPicker";
 
 const CHANNELS = ["whatsapp", "sms"] as const;
+const REASONS: Record<string, string> = {
+  emergency_treatment: "Emergency treatment",
+  patient_on_line: "Patient is on the line asking for help",
+  clinical_handover: "Clinical handover",
+  other: "Other",
+};
 
-export default function PatientDetail({ canManage }: { canManage: boolean }) {
+type Props = { canManage: boolean; canCall: boolean; canPlay: boolean };
+
+export default function PatientDetail({ canManage, canCall, canPlay }: Props) {
   const { id = "" } = useParams();
   const [patient, setPatient] = useState<Detail>();
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
+  const [calls, setCalls] = useState<CallRow[]>([]);
+  const [restricted, setRestricted] = useState(false);
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [booking, setBooking] = useState(false);
   const [contactId, setContactId] = useState("");
+  const [playing, setPlaying] = useState<{ callId: string; url: string }>();
 
   const load = useCallback(() => {
-    Promise.all([api.patient(id), api.timeline(id)])
-      .then(([p, t]) => { setPatient(p); setTimeline(t); setContactId((c) => c || p.contacts[0]?.contact_point_id || ""); })
-      .catch((e) => setError(errorText(e)));
+    Promise.all([api.patient(id), api.timeline(id), api.patientCalls(id)])
+      .then(([p, t, c]) => {
+        setRestricted(false);
+        setPatient(p);
+        setTimeline(t);
+        setCalls(c);
+        setContactId((current) => current || p.contacts[0]?.contact_point_id || "");
+      })
+      .catch((e) => {
+        if (e instanceof ApiError && e.code === "restricted_record") setRestricted(true);
+        else setError(errorText(e));
+      });
   }, [id]);
   useEffect(load, [load]);
 
@@ -27,6 +48,12 @@ export default function PatientDetail({ canManage }: { canManage: boolean }) {
     try { await action(); setNotice(done); load(); } catch (e) { setError(errorText(e)); }
   }
 
+  async function play(callId: string) {
+    setError(undefined);
+    try { setPlaying({ callId, url: (await api.playRecording(callId)).url }); } catch (e) { setError(errorText(e)); }
+  }
+
+  if (restricted) return <BreakGlass patientId={id} onGranted={load} />;
   if (!patient) return <section>{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</section>;
 
   return (
@@ -71,6 +98,10 @@ export default function PatientDetail({ canManage }: { canManage: boolean }) {
                 <span className="mono">{c.phone_masked}</span>
                 <span className="muted">{c.relation}{c.is_primary ? " · primary" : ""}{c.verified ? " · verified" : ""}</span>
               </div>
+              {canCall && (
+                <button className="small" onClick={() => act(() => api.startCall(patient.id, c.contact_point_id),
+                  "Calling your phone first. Pick up and you'll be connected to the patient.")}>Call</button>
+              )}
               {CHANNELS.map((channel) => (
                 <div className="consent-row" key={channel}>
                   <span>{channel === "sms" ? "SMS" : "WhatsApp"} reminders</span>
@@ -88,6 +119,33 @@ export default function PatientDetail({ canManage }: { canManage: boolean }) {
         })}
       </div>
 
+      <h2>Calls</h2>
+      {calls.length === 0 ? <p className="empty">No calls yet.</p> : (
+        <table className="table">
+          <thead><tr><th>When</th><th>Direction</th><th>Status</th><th>Length</th><th>Agent</th><th /></tr></thead>
+          <tbody>
+            {calls.map((c) => (
+              <tr key={c.id}>
+                <td>{dateTimeOf(c.started_at)}</td>
+                <td>{c.direction}</td>
+                <td><span className={`chip ${c.status === "completed" ? "confirmed" : "booked"}`}>{c.status.replace("_", " ")}</span></td>
+                <td className="num">{c.duration_seconds != null ? `${Math.floor(c.duration_seconds / 60)}:${String(c.duration_seconds % 60).padStart(2, "0")}` : "—"}</td>
+                <td>{c.agent_name ?? "—"}</td>
+                <td className="actions">
+                  {canPlay && c.has_recording && (
+                    playing?.callId === c.id ? (
+                      // Each play is logged on the server before this short-lived link is issued.
+                      <audio controls autoPlay controlsList="nodownload" src={playing.url}
+                        onError={() => setPlaying(undefined)} />
+                    ) : <button className="small" onClick={() => play(c.id)}>Play recording</button>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+
       <h2>Timeline</h2>
       {timeline.length === 0 ? <p className="empty">Nothing yet.</p> : (
         <ol className="timeline">
@@ -100,6 +158,53 @@ export default function PatientDetail({ canManage }: { canManage: boolean }) {
           ))}
         </ol>
       )}
+    </section>
+  );
+}
+
+function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: () => void }) {
+  const [reason, setReason] = useState("emergency_treatment");
+  const [text, setText] = useState("");
+  const [error, setError] = useState<string>();
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+
+  async function submit() {
+    setError(undefined);
+    try {
+      await api.breakGlass(patientId, reason, text);
+      onGranted();
+    } catch (e) {
+      if (e instanceof ApiError && e.code === "reauth_required") setNeedsSignIn(true);
+      else setError(errorText(e));
+    }
+  }
+
+  return (
+    <section>
+      <div className="panel restricted">
+        <h1>Restricted record</h1>
+        <p>This patient's record is restricted. If you need it to care for the patient, you can open it now for 30 minutes.</p>
+        <p className="muted">Access is granted straight away, the privacy officer is told immediately, and your use is reviewed afterwards. Every view is logged.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        <label>Reason
+          <select value={reason} onChange={(e) => setReason(e.target.value)}>
+            {Object.entries(REASONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+          </select>
+        </label>
+        <label>Note
+          <input value={text} maxLength={500} onChange={(e) => setText(e.target.value)} placeholder="What do you need it for?" />
+        </label>
+        {needsSignIn ? (
+          <div className="row-actions">
+            <span>Confirm it's you by signing in again, then open the record.</span>
+            <button className="secondary" onClick={async () => { await signInAgain(); setNeedsSignIn(false); }}>Sign in again</button>
+          </div>
+        ) : (
+          <div className="row-actions">
+            <button className="danger" disabled={text.trim().length < 5} onClick={submit}>Open record for 30 minutes</button>
+          </div>
+        )}
+      </div>
     </section>
   );
 }

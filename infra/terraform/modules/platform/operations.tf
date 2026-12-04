@@ -60,8 +60,38 @@ resource "aws_cloudwatch_log_metric_filter" "audit_chain" {
   }
 }
 
+resource "aws_cloudwatch_log_metric_filter" "break_glass" {
+  for_each       = { BreakGlassGrants = "BREAK_GLASS_ALERT", BreakGlassFrequentUse = "BREAK_GLASS_FREQUENT" }
+  name           = "${var.name}-${each.key}"
+  log_group_name = aws_cloudwatch_log_group.service["api"].name
+  pattern        = "\"${each.value}\""
+  metric_transformation {
+    name      = each.key
+    namespace = var.name
+    value     = "1"
+  }
+}
+
 locals {
   alarms = {
+    break-glass = {
+      description = "Someone opened a restricted record with break-glass access. Review it within one working day."
+      namespace   = var.name
+      metric      = "BreakGlassGrants"
+      dimensions  = {}
+      statistic   = "Sum"
+      threshold   = 0
+      period      = 60
+    }
+    break-glass-frequent = {
+      description = "A staff member has used break-glass access more than 3 times in 7 days."
+      namespace   = var.name
+      metric      = "BreakGlassFrequentUse"
+      dimensions  = {}
+      statistic   = "Sum"
+      threshold   = 0
+      period      = 300
+    }
     audit-chain = {
       description = "The daily audit check found a gap or a changed batch."
       namespace   = var.name

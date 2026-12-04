@@ -1,6 +1,7 @@
 """What the worker does with each queue message."""
 
 import logging
+import uuid
 from datetime import timedelta
 from typing import Any
 
@@ -9,8 +10,9 @@ from sqlalchemy import select
 from mmpms import timeutil
 from mmpms.db import session_scope
 from mmpms.infra import get_audit_store
-from mmpms.models import WebhookEvent
-from mmpms.services import audit_export, messaging, reminders
+from mmpms.models import StaffUser, WebhookEvent
+from mmpms.providers.factory import get_telephony
+from mmpms.services import audit_export, messaging, presence, reminders
 
 log = logging.getLogger(__name__)
 SWEEP_AFTER = timedelta(minutes=2)
@@ -40,8 +42,19 @@ def dispatch(body: dict[str, Any]) -> None:
     if kind == "tick":
         ran = reminders.run_due_jobs()
         swept = sweep_unprocessed_webhooks()
-        if ran or swept:
-            log.info("tick: %s jobs, %s swept webhook events", ran, swept)
+        try:
+            agents = presence.sweep()
+        except Exception:  # noqa: BLE001 - a Valkey outage must not stop reminders
+            log.exception("presence sweep failed")
+            agents = {}
+        if ran or swept or agents.get("offline") or agents.get("wrapped"):
+            log.info("tick: %s jobs, %s swept webhook events, presence %s", ran, swept, agents)
+    elif kind == "agent_availability":
+        with session_scope() as session:
+            staff = session.get(StaffUser, uuid.UUID(body["staff_id"]))
+            agent_id = staff.telephony_agent_id if staff else None
+        if agent_id:
+            get_telephony().set_agent_available(agent_id, bool(body["available"]))
     elif kind == "webhook_event":
         messaging.process_event(int(body["id"]))
     elif kind == "audit_export":

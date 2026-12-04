@@ -4,7 +4,9 @@ Patient Management System (PMS) for hospital staff, an online booking website fo
 WhatsApp and SMS notifications, hosted on AWS Mumbai (`ap-south-1`) with disaster-recovery copies
 in Hyderabad (`ap-south-2`). The system flows are in [docs/Omnichannel-PMS-System-Flows.pdf](docs/Omnichannel-PMS-System-Flows.pdf).
 
-## Phase 1 (this branch)
+## What's built
+
+Phase 1 (branch `phase-1/foundation-booking`) and phase 2 (branch `phase-2/telephony`, built on phase 1).
 
 | Area | What's built |
 |---|---|
@@ -15,9 +17,10 @@ in Hyderabad (`ap-south-2`). The system flows are in [docs/Omnichannel-PMS-Syste
 | Audit | Every change and every view of patient data is logged in the same transaction; the log can't be edited; batches are sealed every 5 minutes into S3 Object Lock with a hash chain, and checked daily. |
 | Infrastructure | Terraform for VPC, NAT instances, ALB + WAF, ECS on EC2 (Graviton), self-hosted PostgreSQL 16 with Patroni and pgBackRest, SQS, EventBridge Scheduler, S3 with replication to Hyderabad, KMS, Secrets Manager, Cognito (TOTP MFA), CloudTrail and alarms. |
 | CI/CD | GitHub Actions: tests, builds and Terraform checks on every pull request; deploy to staging, then production after approval. |
-
-Not in phase 1 (planned for phase 2): Exotel telephony (IVR, screen pop, click-to-call, agent
-presence, recordings and playback), break-glass access, and the Valkey presence store.
+| **Phase 2** · Calls | Exotel adapter (and a mock): inbound calls matched to patients, a screen pop on the agent's screen when they pick up, click-to-call that rings the agent first and never shows the patient's number, missed-call handling. |
+| **Phase 2** · Presence | Agent console in the PMS (available, away, on a call, wrap-up) over a WebSocket with heartbeats; silent agents go offline within a minute; Exotel is told who is available; supervisors see a live board. Valkey carries presence and fans events out to every api task. |
+| **Phase 2** · Recordings | Fetched only from the provider's known URLs (SSRF-safe), stored encrypted in S3 with a SHA-256, provider copy deleted where possible; playback through a 5-minute link that is logged before it's issued; agents hear only their own recent calls. |
+| **Phase 2** · Break-glass | Records of patients seen in sensitive departments are restricted (except to that department's doctors); opening one needs a reason and a fresh sign-in, lasts 30 minutes, alerts the privacy officer at once, tags every view in the audit log, and is reviewed by the auditor afterwards. |
 
 ## Repository layout
 
@@ -84,6 +87,11 @@ cd frontend\pms-web; npm install; npm run dev
 - What the mock providers "sent": http://localhost:8000/dev/outbox
 - Simulate a provider webhook: `POST /dev/simulate/whatsapp` with `{"events": [...]}` (format in `providers/mock.py`).
   Numbers ending in `0000` behave as "not on WhatsApp", to try the SMS fallback.
+- Simulate a phone call (format in `providers/telephony.py`): sign in to the PMS as Aarti Agent and go
+  available, then
+  `POST /webhooks/telephony/incoming?token=dev-telephony-webhook-token` with
+  `{"events": [{"id": "e1", "kind": "incoming", "call_id": "c1", "from": "+919876543210"}]}` and the same to
+  `/answered` with `"agent_phone": "+919800000002"`. The screen pop appears in the PMS.
 
 ## Tests
 
@@ -125,9 +133,19 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_cluster.p
 4. Create staff in Cognito and add each to one group (ADMIN, SUPERVISOR, AGENT, FRONT_DESK,
    DOCTOR, AUDITOR); add a matching `staff_users` row with `external_sub` set to their Cognito `sub`.
 5. Set the GitHub environment variables listed at the top of `.github/workflows/deploy.yml`.
-6. When provider accounts exist, put their secrets into the `<name>/app` secret and set
+6. When provider accounts exist, put their credentials into the `<name>/providers` secret and set
    `MMPMS_WHATSAPP_PROVIDER=meta`. Replace the `DLT-PLACEHOLDER-*` template IDs with the IDs
    issued on the DLT platform, and register the WhatsApp templates in `mmpms/seed.py` with Meta.
+7. Exotel: in `app_settings` set `MMPMS_TELEPHONY_PROVIDER=exotel`, `MMPMS_EXOTEL_SID`,
+   `MMPMS_EXOTEL_CALLER_ID` (the ExoPhone) and `MMPMS_RECORDING_URL_PREFIXES` (where Exotel serves
+   recordings). In the Exotel flow, add Passthru applets calling
+   `https://<api host>/webhooks/telephony/incoming`, `/answered` and `/completed`, each with
+   `?token=<MMPMS_TELEPHONY_WEBHOOK_TOKEN from the app secret>`. Route key 9 straight to the
+   emergency department inside Exotel, and make both Passthru branches continue the call, so
+   nothing depends on our servers. Set Exotel's recording retention to the minimum. Once Exotel
+   confirms its IP ranges, set `telephony_webhook_cidrs` so the WAF only accepts its requests.
+8. Give each agent a `phone` and `telephony_agent_id` on their `staff_users` row, and doctors in
+   sensitive departments their `department_id`.
 
 Before production holds real data: run a failover drill and a point-in-time restore in staging,
 set `prevent_destroy = true` on the database volumes, and remember that Object Lock is in
@@ -139,4 +157,5 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 |---|---|---|
 | Message sending hours | 09:00–20:00 IST | `MMPMS_SEND_WINDOW_START`, `MMPMS_SEND_WINDOW_END` |
 | Audit log retention | 365 days (minimum 180 for CERT-In) | `audit_retention_days` in Terraform |
-| Who may play call recordings | decided in phase 2 | `backend/src/mmpms/roles.py` |
+| Who may play call recordings | Supervisors: all; agents: their own calls for 7 days | `PLAY_RECORDINGS` in `backend/src/mmpms/roles.py`, `MMPMS_AGENT_RECORDING_DAYS` |
+| Which records need break-glass | Patients seen in a sensitive department | `backend/src/mmpms/services/access.py` |
