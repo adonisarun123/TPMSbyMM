@@ -15,6 +15,7 @@ RUN cd booking-web && npm run build && cd ../pms-web && npm run build
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
+COPY security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /src/booking-web/dist /usr/share/nginx/booking
 COPY --from=build /src/pms-web/dist /usr/share/nginx/pms
 EXPOSE 8080

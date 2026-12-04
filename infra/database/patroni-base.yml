@@ -34,6 +34,7 @@ bootstrap:
 postgresql:
   data_dir: /var/lib/postgresql/data/pgdata
   pgpass: /tmp/pgpass
+  use_unix_socket: true # Patroni's own connections go through the local socket
   authentication:
     superuser:
       username: postgres
@@ -43,6 +44,8 @@ postgresql:
     - basebackup
   pg_hba:
     - local all all trust
+    - host all all 127.0.0.1/32 scram-sha-256
+    - host all all ::1/128 scram-sha-256
     - host replication replicator 10.0.0.0/8 scram-sha-256
     - host all all 10.0.0.0/8 scram-sha-256
   parameters:

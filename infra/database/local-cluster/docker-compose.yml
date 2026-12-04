@@ -1,0 +1,74 @@
+# A local copy of the production database layout, for testing failover and backups:
+#   etcd0-2   the three-member etcd quorum (db-0, db-1 and the witness on AWS)
+#   pg0, pg1  PostgreSQL + Patroni; ports 5441 and 5442 on this machine
+#
+#   docker build -t mmpms-database:local ..
+#   docker compose up -d
+#   ./check-cluster.sh       (runs the failover and backup checks)
+#   docker compose down -v
+name: mmpms-db-cluster
+
+x-etcd: &etcd
+  image: quay.io/coreos/etcd:v3.5.17
+  networks: [cluster]
+
+x-pg: &pg
+  image: mmpms-database:local
+  networks: [cluster]
+  shm_size: 256m
+  depends_on: [etcd0, etcd1, etcd2]
+  volumes:
+    - backups:/var/lib/pgbackrest
+  environment: &pgenv
+    PATRONI_SCOPE: mmpms-local
+    PATRONI_ETCD3_HOSTS: etcd0:2379,etcd1:2379,etcd2:2379
+    PATRONI_RESTAPI_LISTEN: 0.0.0.0:8008
+    PATRONI_POSTGRESQL_LISTEN: 0.0.0.0:5432
+    PATRONI_SUPERUSER_USERNAME: postgres
+    PATRONI_SUPERUSER_PASSWORD: local-superuser
+    PATRONI_REPLICATION_USERNAME: replicator
+    PATRONI_REPLICATION_PASSWORD: local-replication
+    MMPMS_OWNER_PASSWORD: local-owner
+    MMPMS_APP_PASSWORD: local-app
+    PGBACKREST_REPO_TYPE: posix
+    AWS_REGION: ap-south-1
+
+services:
+  etcd0:
+    <<: *etcd
+    command: [etcd, --name, etcd0, --data-dir, /etcd-data, --listen-peer-urls, "http://0.0.0.0:2380", --initial-advertise-peer-urls, "http://etcd0:2380", --listen-client-urls, "http://0.0.0.0:2379", --advertise-client-urls, "http://etcd0:2379", --initial-cluster, "etcd0=http://etcd0:2380,etcd1=http://etcd1:2380,etcd2=http://etcd2:2380", --initial-cluster-state, new]
+  etcd1:
+    <<: *etcd
+    command: [etcd, --name, etcd1, --data-dir, /etcd-data, --listen-peer-urls, "http://0.0.0.0:2380", --initial-advertise-peer-urls, "http://etcd1:2380", --listen-client-urls, "http://0.0.0.0:2379", --advertise-client-urls, "http://etcd1:2379", --initial-cluster, "etcd0=http://etcd0:2380,etcd1=http://etcd1:2380,etcd2=http://etcd2:2380", --initial-cluster-state, new]
+  etcd2:
+    <<: *etcd
+    command: [etcd, --name, etcd2, --data-dir, /etcd-data, --listen-peer-urls, "http://0.0.0.0:2380", --initial-advertise-peer-urls, "http://etcd2:2380", --listen-client-urls, "http://0.0.0.0:2379", --advertise-client-urls, "http://etcd2:2379", --initial-cluster, "etcd0=http://etcd0:2380,etcd1=http://etcd1:2380,etcd2=http://etcd2:2380", --initial-cluster-state, new]
+
+  pg0:
+    <<: *pg
+    hostname: pg0
+    ports: ["5441:5432"]
+    environment:
+      <<: *pgenv
+      PATRONI_NAME: pg0
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg0:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg0:5432
+
+  pg1:
+    <<: *pg
+    hostname: pg1
+    ports: ["5442:5432"]
+    environment:
+      <<: *pgenv
+      PATRONI_NAME: pg1
+      PATRONI_RESTAPI_CONNECT_ADDRESS: pg1:8008
+      PATRONI_POSTGRESQL_CONNECT_ADDRESS: pg1:5432
+
+networks:
+  cluster:
+    ipam:
+      config:
+        - subnet: 10.99.0.0/24   # inside 10.0.0.0/8, which pg_hba allows, as the VPC is on AWS
+
+volumes:
+  backups:
