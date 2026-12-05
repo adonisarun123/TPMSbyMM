@@ -98,6 +98,12 @@ class Settings(BaseSettings):
     # Audit export
     audit_export_batch_limit: int = 5000
 
+    # Data-principal requests (DPDP Act). Rule 14(3) of the DPDP Rules, 2025 allows at most 90 days
+    # for a grievance; the same target is used for access, correction and erasure.
+    data_request_due_days: int = Field(default=30, ge=1, le=90)
+    data_request_open_limit: int = 5  # open requests one phone may have at once
+    data_access_download_days: int = 30  # how long a patient can view their data after release
+
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:5173", "http://localhost:5174"])
 
     @field_validator("cors_origins", "reminder_offsets_hours", "recording_url_prefixes", mode="before")

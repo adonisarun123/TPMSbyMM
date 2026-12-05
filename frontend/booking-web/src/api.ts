@@ -38,6 +38,22 @@ export type Appointment = {
   patient_first_name: string;
 };
 export type ConsentState = { channel: string; purpose: string; action: string };
+export type DataRequestKind = "access" | "correction" | "erasure" | "grievance";
+export type DataRequest = {
+  id: string; reference: string; kind: DataRequestKind; status: string; patient_name: string | null;
+  received_at: string; due_at: string; resolution: string | null; resolved_at: string | null;
+  data_available_until: string | null;
+};
+export type PhonePatient = { id: string; full_name: string };
+export type MyData = {
+  generated_at: string; hospital: string;
+  patient: { mrn: string; full_name: string; date_of_birth: string | null; sex: string; preferred_language: string };
+  phones: string[];
+  appointments: { starts_at: string; doctor: string; department: string; status: string; booked_via: string }[];
+  consent_history: { at: string; phone: string; channel: string; purpose: string; action: string; source: string }[];
+  messages: { at: string; direction: string; channel: string; purpose: string | null; status: string; about: string | null; text: string | null }[];
+  calls: { at: string; direction: string; purpose: string; duration_seconds: number | null; recorded: boolean }[];
+};
 
 export const api = {
   departments: () => call<Department[]>("/public/departments"),
@@ -65,4 +81,9 @@ export const api = {
       { method: "POST", body: JSON.stringify({ channel, purpose: "appointment_reminders", action }) },
       token,
     ),
+  dataRequests: (token: string) => call<DataRequest[]>("/public/data-requests", {}, token),
+  phonePatients: (token: string) => call<PhonePatient[]>("/public/data-requests/patients", {}, token),
+  raiseDataRequest: (token: string, body: { kind: DataRequestKind; patient_id: string | null; details: string }) =>
+    call<DataRequest>("/public/data-requests", { method: "POST", body: JSON.stringify(body) }, token),
+  myData: (token: string, id: string) => call<MyData>(`/public/data-requests/${id}/data`, {}, token),
 };

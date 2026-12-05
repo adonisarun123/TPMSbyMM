@@ -162,3 +162,18 @@ audio { height: 32px; max-width: 260px; }
   .content { padding: 20px 16px 48px; }
   .table { display: block; overflow-x: auto; }
 }
+
+/* Data requests */
+.requests { display: flex; flex-direction: column; gap: 12px; }
+.request { margin-top: 0; }
+.request-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.request-head h2 { font-size: 16px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; font-size: 14px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.request-text { margin: 0; padding: 10px 14px; background: var(--bg); border-radius: var(--radius); white-space: pre-wrap; }
+textarea { width: 100%; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font: inherit; color: inherit; resize: vertical; }
+.small.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+.small:disabled { opacity: 0.5; cursor: not-allowed; }
+.form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.row-actions { flex-wrap: wrap; }

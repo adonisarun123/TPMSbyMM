@@ -36,3 +36,10 @@ REVIEW_BREAK_GLASS = frozenset({Role.AUDITOR})
 MANAGE_SETUP = frozenset({Role.ADMIN})  # departments, doctors and schedules
 RECORD_OUTCOME = frozenset({Role.SUPERVISOR, Role.FRONT_DESK, Role.AGENT, Role.DOCTOR})  # attended / no-show
 MERGE_PATIENTS = frozenset({Role.SUPERVISOR})
+
+# Phase 4
+# The auditor doubles as the grievance officer: they decide data requests and release a
+# patient's data, but see only what each request says, never the patient record itself.
+HANDLE_DATA_REQUESTS = frozenset({Role.AUDITOR})
+LOG_DATA_REQUESTS = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})  # for patients at the desk
+CORRECT_PATIENTS = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})  # fix name, date of birth, etc.

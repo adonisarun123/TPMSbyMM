@@ -12,7 +12,7 @@ from mmpms.db import session_scope
 from mmpms.infra import get_audit_store
 from mmpms.models import StaffUser, WebhookEvent
 from mmpms.providers.factory import get_telephony
-from mmpms.services import audit_export, calls, messaging, presence, reminders
+from mmpms.services import audit_export, calls, data_requests, messaging, presence, reminders
 
 log = logging.getLogger(__name__)
 SWEEP_AFTER = timedelta(minutes=2)
@@ -72,5 +72,13 @@ def dispatch(body: dict[str, Any]) -> None:
             # CloudWatch has a metric filter and alarm on this exact phrase.
             for problem in report.problems:
                 log.error("AUDIT_CHAIN_PROBLEM %s", problem)
+    elif kind == "data_requests_due":
+        with session_scope() as session:
+            late = data_requests.overdue(session)
+            for request in late:
+                # CloudWatch alarms on this phrase: the grievance officer has missed a due date.
+                log.error("DATA_REQUEST_OVERDUE reference=%s kind=%s due=%s", request.reference, request.kind,
+                          request.due_at.isoformat())
+        log.info("data requests checked: %s overdue", len(late))
     else:
         log.warning("ignoring unknown queue message type %r", kind)

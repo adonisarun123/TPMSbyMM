@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { api, ApiError, CallRow, dateOf, dateTimeOf, errorText, PatientDetail as Detail, TimelineItem } from "../api";
+import {
+  api, ApiError, CallRow, DataRequestKind, dateOf, dateTimeOf, errorText, PatientDetail as Detail, TimelineItem,
+} from "../api";
 import { signInAgain } from "../auth";
 import SlotPicker from "./SlotPicker";
+import { KIND_NAMES } from "./DataRequests";
 
 const CHANNELS = ["whatsapp", "sms", "voice"] as const;
 const CHANNEL_NAMES: Record<string, string> = { whatsapp: "WhatsApp", sms: "SMS", voice: "Phone call" };
@@ -13,12 +16,13 @@ const REASONS: Record<string, string> = {
   other: "Other",
 };
 
-type Props = { canManage: boolean; canCall: boolean; canPlay: boolean; canMerge: boolean };
+type Props = { canManage: boolean; canCall: boolean; canPlay: boolean; canMerge: boolean; canCorrect: boolean };
 
-export default function PatientDetail({ canManage, canCall, canPlay, canMerge }: Props) {
+export default function PatientDetail({ canManage, canCall, canPlay, canMerge, canCorrect }: Props) {
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [merging, setMerging] = useState(false);
+  const [panel, setPanel] = useState<"correct" | "request">();
   const [patient, setPatient] = useState<Detail>();
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
@@ -74,6 +78,8 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge }:
           </p>
         </div>
         <div className="row-actions">
+          {canCorrect && <button className="secondary" onClick={() => setPanel("correct")}>Correct details</button>}
+          {canCorrect && <button className="secondary" onClick={() => setPanel("request")}>Log data request</button>}
           {canMerge && <button className="secondary" onClick={() => setMerging(true)}>Merge duplicate</button>}
           {canManage && <button className="primary" onClick={() => setBooking(true)}>Book appointment</button>}
         </div>
@@ -82,6 +88,11 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge }:
         onMerged={(keptId) => { setMerging(false); navigate(`/patients/${keptId}`); }} />}
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="ok" role="status">{notice}</p>}
+
+      {panel === "correct" && <CorrectPanel patient={patient} onClose={() => setPanel(undefined)}
+        onSaved={() => { setPanel(undefined); setNotice("Details corrected."); load(); }} />}
+      {panel === "request" && <DataRequestPanel patient={patient} onClose={() => setPanel(undefined)}
+        onLogged={(reference) => { setPanel(undefined); setNotice(`Logged as ${reference}. The grievance officer will reply by its due date.`); load(); }} />}
 
       {booking && (
         <div className="panel">
@@ -171,6 +182,99 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge }:
         </ol>
       )}
     </section>
+  );
+}
+
+function CorrectPanel({ patient, onClose, onSaved }: { patient: Detail; onClose: () => void; onSaved: () => void }) {
+  const [fullName, setFullName] = useState(patient.full_name);
+  const [dob, setDob] = useState(patient.date_of_birth ?? "");
+  const [sex, setSex] = useState(patient.sex);
+  const [language, setLanguage] = useState(patient.preferred_language);
+  const [reason, setReason] = useState("");
+  const [error, setError] = useState<string>();
+
+  async function save() {
+    setError(undefined);
+    const body: Record<string, string> = { reason: reason.trim() };
+    if (fullName.trim() !== patient.full_name) body.full_name = fullName.trim();
+    if (dob && dob !== patient.date_of_birth) body.date_of_birth = dob;
+    if (sex !== patient.sex) body.sex = sex;
+    if (language !== patient.preferred_language) body.preferred_language = language;
+    try { await api.correctPatient(patient.id, body); onSaved(); } catch (e) { setError(errorText(e)); }
+  }
+
+  return (
+    <div className="panel">
+      <h2>Correct details</h2>
+      <p className="muted">Only fix mistakes in this patient's own details. The change and its reason are logged.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-grid">
+        <label>Full name<input value={fullName} maxLength={120} onChange={(e) => setFullName(e.target.value)} /></label>
+        <label>Date of birth<input type="date" value={dob} onChange={(e) => setDob(e.target.value)} /></label>
+        <label>Sex
+          <select value={sex} onChange={(e) => setSex(e.target.value)}>
+            {["female", "male", "other", "unknown"].map((s) => <option key={s} value={s}>{s}</option>)}
+          </select>
+        </label>
+        <label>Messages in
+          <select value={language} onChange={(e) => setLanguage(e.target.value)}>
+            <option value="en">English</option>
+            <option value="hi">Hindi</option>
+          </select>
+        </label>
+      </div>
+      <label>Reason (a data request reference, or what the patient said)
+        <input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="e.g. DR1004" />
+      </label>
+      <div className="row-actions">
+        <button className="primary" disabled={reason.trim().length < 3} onClick={save}>Save correction</button>
+        <button className="link" onClick={onClose}>Close</button>
+      </div>
+    </div>
+  );
+}
+
+function DataRequestPanel({ patient, onClose, onLogged }: {
+  patient: Detail; onClose: () => void; onLogged: (reference: string) => void;
+}) {
+  const [kind, setKind] = useState<DataRequestKind>("access");
+  const [contactId, setContactId] = useState(patient.contacts[0]?.contact_point_id ?? "");
+  const [details, setDetails] = useState("");
+  const [error, setError] = useState<string>();
+
+  async function save() {
+    setError(undefined);
+    try {
+      const logged = await api.logDataRequest(patient.id, { kind, contact_point_id: contactId, details: details.trim() });
+      onLogged(logged.reference);
+    } catch (e) { setError(errorText(e)); }
+  }
+
+  return (
+    <div className="panel">
+      <h2>Log a data request</h2>
+      <p className="muted">For a patient asking in person or on the phone. The grievance officer decides it; the patient can follow it under "My bookings" on the website with this phone number.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      <div className="form-grid">
+        <label>The patient wants to
+          <select value={kind} onChange={(e) => setKind(e.target.value as DataRequestKind)}>
+            {(Object.keys(KIND_NAMES) as DataRequestKind[]).map((k) => <option key={k} value={k}>{KIND_NAMES[k]}</option>)}
+          </select>
+        </label>
+        <label>Reply to
+          <select value={contactId} onChange={(e) => setContactId(e.target.value)}>
+            {patient.contacts.map((c) => <option key={c.contact_point_id} value={c.contact_point_id}>{c.phone_masked} ({c.relation})</option>)}
+          </select>
+        </label>
+      </div>
+      <label>What they asked for, in their words
+        <textarea rows={3} maxLength={2000} value={details} onChange={(e) => setDetails(e.target.value)} />
+      </label>
+      <div className="row-actions">
+        <button className="primary" disabled={details.trim().length < 5 || !contactId} onClick={save}>Log request</button>
+        <button className="link" onClick={onClose}>Close</button>
+      </div>
+    </div>
   );
 }
 

@@ -242,3 +242,70 @@ class StaffOut(Out):
     full_name: str
     role: str
     is_active: bool
+
+
+# ------------------------------------------------------------------ phase 4: data requests
+DataRequestKind = Literal["access", "correction", "erasure", "grievance"]
+
+
+class DataRequestIn(BaseModel):
+    kind: DataRequestKind
+    patient_id: uuid.UUID | None = None  # not needed for a grievance
+    details: str = Field(min_length=5, max_length=2000)
+
+
+class PhonePatientOut(BaseModel):
+    id: uuid.UUID
+    full_name: str
+
+
+class PublicDataRequestOut(BaseModel):
+    id: uuid.UUID
+    reference: str
+    kind: str
+    status: str
+    patient_name: str | None
+    received_at: datetime
+    due_at: datetime
+    resolution: str | None
+    resolved_at: datetime | None
+    data_available_until: datetime | None  # access requests: when the released data stops showing
+
+
+class StaffDataRequestIn(BaseModel):
+    kind: DataRequestKind
+    contact_point_id: uuid.UUID  # the patient's phone the reply goes to
+    details: str = Field(min_length=5, max_length=2000)
+
+
+class DataRequestDecisionIn(BaseModel):
+    status: Literal["in_progress", "done", "rejected"]
+    resolution: str | None = Field(default=None, max_length=2000)
+
+
+class StaffDataRequestOut(BaseModel):
+    id: uuid.UUID
+    reference: str
+    kind: str
+    status: str
+    channel: str
+    details: str
+    received_at: datetime
+    due_at: datetime
+    overdue: bool
+    patient_id: uuid.UUID | None
+    patient_mrn: str | None
+    relation: str | None  # how the phone that asked is linked to the patient: self, guardian, ...
+    phone_masked: str
+    raised_by: str | None
+    handled_by: str | None
+    resolution: str | None
+    resolved_at: datetime | None
+
+
+class PatientCorrectionIn(BaseModel):
+    full_name: str | None = Field(default=None, min_length=2, max_length=120)
+    date_of_birth: date | None = None
+    sex: Sex | None = None
+    preferred_language: Language | None = None
+    reason: str = Field(min_length=3, max_length=200)  # e.g. the data request reference

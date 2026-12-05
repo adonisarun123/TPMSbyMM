@@ -324,3 +324,25 @@ class AuditExport(Base):
     s3_version_id: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = _created()
     # xid_from / xid_to are xid8 columns written with SQL by the export.
+
+
+class DataRequest(Base):
+    """A patient's request under the DPDP Act (access, correction, erasure) or a grievance."""
+
+    __tablename__ = "data_requests"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    reference: Mapped[str] = mapped_column(Text, server_default=FetchedValue())  # DR1001, DR1002, ...
+    kind: Mapped[str] = mapped_column(Text)
+    status: Mapped[str] = mapped_column(Text, default="open")
+    patient_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("patients.id"))
+    contact_point_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("contact_points.id"))
+    channel: Mapped[str] = mapped_column(Text)
+    details: Mapped[str] = mapped_column(Text)
+    received_at: Mapped[datetime]
+    due_at: Mapped[datetime]
+    raised_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
+    handled_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
+    resolution: Mapped[str | None] = mapped_column(Text)
+    resolved_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()

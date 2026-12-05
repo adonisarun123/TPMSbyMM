@@ -8,7 +8,7 @@ from mmpms.infra import get_queue
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 log = logging.getLogger("mmpms.scheduler")
 
-SCHEDULE = [("tick", 60), ("audit_export", 300), ("audit_verify", 3600)]
+SCHEDULE = [("tick", 60), ("audit_export", 300), ("audit_verify", 3600), ("data_requests_due", 3600)]
 
 
 def main() -> None:

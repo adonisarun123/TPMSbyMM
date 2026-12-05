@@ -44,6 +44,7 @@ from mmpms.models import (
     CallTask,
     ConsentEvent,
     ContactPoint,
+    DataRequest,
     Department,
     Doctor,
     Message,
@@ -211,6 +212,10 @@ def timeline(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_wi
     for t in db.scalars(select(CallTask).where(CallTask.patient_id == patient.id)):
         items.append(TimelineItemOut(at=t.created_at, kind="call_task",
                                      summary=f"Call list: {t.reason.replace('_', ' ')} ({t.status})"))
+    for r in db.scalars(select(DataRequest).where(DataRequest.patient_id == patient.id)):
+        items.append(TimelineItemOut(at=r.received_at, kind="data_request",
+                                     summary=f"Data request {r.reference}: {r.kind} ({r.status.replace('_', ' ')})",
+                                     details={"channel": r.channel, "due_at": r.due_at.isoformat()}))
     audit.record(db, Actor.staff(principal.id), "patient.timeline_viewed", entity_type="patient",
                  entity_id=patient.id, patient_id=patient.id, grant_id=grant_id)
     return sorted(items, key=lambda i: i.at, reverse=True)

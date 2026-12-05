@@ -21,9 +21,10 @@ resource "aws_iam_role_policy" "scheduler" {
 
 resource "aws_scheduler_schedule" "jobs" {
   for_each = {
-    tick         = "rate(1 minute)"
-    audit_export = "rate(5 minutes)"
-    audit_verify = "cron(0 2 * * ? *)" # daily, 07:30 IST
+    tick              = "rate(1 minute)"
+    audit_export      = "rate(5 minutes)"
+    audit_verify      = "cron(0 2 * * ? *)"  # daily, 07:30 IST
+    data_requests_due = "cron(30 3 * * ? *)" # daily, 09:00 IST
   }
   name = "${var.name}-${replace(each.key, "_", "-")}"
   flexible_time_window {
@@ -55,6 +56,17 @@ resource "aws_cloudwatch_log_metric_filter" "audit_chain" {
   pattern        = "\"AUDIT_CHAIN_PROBLEM\""
   metric_transformation {
     name      = "AuditChainProblems"
+    namespace = var.name
+    value     = "1"
+  }
+}
+
+resource "aws_cloudwatch_log_metric_filter" "data_request_overdue" {
+  name           = "${var.name}-data-request-overdue"
+  log_group_name = aws_cloudwatch_log_group.service["worker"].name
+  pattern        = "\"DATA_REQUEST_OVERDUE\""
+  metric_transformation {
+    name      = "DataRequestsOverdue"
     namespace = var.name
     value     = "1"
   }
@@ -107,6 +119,15 @@ locals {
       description = "The daily audit check found a gap or a changed batch."
       namespace   = var.name
       metric      = "AuditChainProblems"
+      dimensions  = {}
+      statistic   = "Sum"
+      threshold   = 0
+      period      = 300
+    }
+    data-request-overdue = {
+      description = "A patient's data request or grievance is past its due date. See the PMS Data requests page."
+      namespace   = var.name
+      metric      = "DataRequestsOverdue"
       dimensions  = {}
       statistic   = "Sum"
       threshold   = 0

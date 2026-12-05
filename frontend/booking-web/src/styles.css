@@ -98,3 +98,28 @@ legend { font-size: 14px; font-weight: 500; margin-bottom: 8px; }
   .card { padding: 20px 16px; }
   .brand { width: 100%; }
 }
+
+/* Your data and privacy */
+h3 { font-size: 16px; margin: 20px 0 8px; font-weight: 600; }
+textarea { width: 100%; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); font: inherit; color: inherit; resize: vertical; }
+.request-form { display: flex; flex-direction: column; gap: 14px; max-width: 560px; margin-top: 16px; }
+.request-form label { display: flex; flex-direction: column; gap: 6px; font-size: 14px; font-weight: 500; }
+.request-form .primary { align-self: flex-start; }
+.hint { color: var(--muted); font-weight: 400; font-size: 13px; }
+.success { background: var(--accent-tint); padding: 10px 14px; border-radius: var(--radius); margin: 0; }
+.resolution { margin: 6px 0 0; font-size: 14px; white-space: pre-wrap; }
+.request-action { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.request-action .muted { margin: 0; font-size: 13px; }
+.row-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+.facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 16px; margin: 0; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.plain { margin: 0; padding-left: 18px; font-size: 14px; }
+.plain li { margin: 3px 0; overflow-wrap: anywhere; }
+
+@media print {
+  body { background: #fff; }
+  .top, .no-print { display: none; }
+  .card { border: 0; padding: 0; }
+  section:has(> .my-data) > :not(.my-data) { display: none; }
+}

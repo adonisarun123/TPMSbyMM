@@ -84,6 +84,13 @@ export type AuditEntry = {
   details: Record<string, unknown>;
 };
 export type StaffMember = { id: string; email: string; full_name: string; role: Role; is_active: boolean };
+export type DataRequestKind = "access" | "correction" | "erasure" | "grievance";
+export type DataRequestRow = {
+  id: string; reference: string; kind: DataRequestKind; status: string; channel: string; details: string;
+  received_at: string; due_at: string; overdue: boolean; patient_id: string | null; patient_mrn: string | null;
+  relation: string | null; phone_masked: string; raised_by: string | null; handled_by: string | null;
+  resolution: string | null; resolved_at: string | null;
+};
 
 export const api = {
   devStaff: () => call<StaffMember[]>("/dev/staff"),
@@ -103,6 +110,13 @@ export const api = {
   createPatient: (body: unknown) => post<PatientSummary>("/api/patients", body),
   patient: (id: string) => call<PatientDetail>(`/api/patients/${id}`),
   timeline: (id: string) => call<TimelineItem[]>(`/api/patients/${id}/timeline`),
+  correctPatient: (id: string, body: Record<string, string>) =>
+    call<void>(`/api/patients/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
+  logDataRequest: (patientId: string, body: { kind: DataRequestKind; contact_point_id: string; details: string }) =>
+    post<DataRequestRow>(`/api/patients/${patientId}/data-requests`, body),
+  dataRequests: (state: "open" | "closed") => call<DataRequestRow[]>(`/api/data-requests?state=${state}`),
+  decideDataRequest: (id: string, status: "in_progress" | "done" | "rejected", resolution?: string) =>
+    post<DataRequestRow>(`/api/data-requests/${id}/decision`, { status, resolution }),
   recordConsent: (patientId: string, body: unknown) => post<ConsentRow[]>(`/api/patients/${patientId}/consents`, body),
   callTasks: () => call<CallTask[]>("/api/call-tasks"),
   closeCallTask: (id: string) => post<void>(`/api/call-tasks/${id}/close`),

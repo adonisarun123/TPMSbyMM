@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, ApiError, Appointment, ConsentState, Department, Doctor, Slot } from "./api";
+import {
+  api, ApiError, Appointment, ConsentState, DataRequest, DataRequestKind, Department, Doctor, MyData, PhonePatient, Slot,
+} from "./api";
 import { formatDay, formatTime, Lang, strings, Strings } from "./i18n";
 
 const NOTICE_VERSION = "2026-12-v1";
@@ -418,6 +420,159 @@ function Manage({ t, lang }: { t: Strings; lang: Lang }) {
           </li>
         ))}
       </ul>
+
+      <Privacy t={t} lang={lang} token={token} />
+    </section>
+  );
+}
+
+const KIND_LABEL: Record<DataRequestKind, keyof Strings> = {
+  access: "kindAccess", correction: "kindCorrection", erasure: "kindErasure", grievance: "kindGrievance",
+};
+const STATUS_LABEL: Record<string, keyof Strings> = {
+  open: "statusOpen", in_progress: "statusInProgress", done: "statusDone", rejected: "statusRejected",
+};
+
+function Privacy({ t, lang, token }: { t: Strings; lang: Lang; token: string }) {
+  const [requests, setRequests] = useState<DataRequest[]>([]);
+  const [patients, setPatients] = useState<PhonePatient[]>([]);
+  const [kind, setKind] = useState<DataRequestKind>("access");
+  const [patientId, setPatientId] = useState("");
+  const [details, setDetails] = useState("");
+  const [sent, setSent] = useState<string>();
+  const [error, setError] = useState<string>();
+  const [viewing, setViewing] = useState<MyData>();
+
+  useEffect(() => {
+    Promise.all([api.dataRequests(token), api.phonePatients(token)])
+      .then(([r, p]) => { setRequests(r); setPatients(p); if (p.length === 1) setPatientId(p[0].id); })
+      .catch((e) => setError(message(e)));
+  }, [token]);
+
+  async function send() {
+    setError(undefined);
+    setSent(undefined);
+    try {
+      const created = await api.raiseDataRequest(token, { kind, patient_id: patientId || null, details: details.trim() });
+      setRequests([created, ...requests]);
+      setSent(created.reference);
+      setDetails("");
+    } catch (e) {
+      setError(message(e));
+    }
+  }
+
+  if (viewing) return <MyDataView t={t} lang={lang} data={viewing} onClose={() => setViewing(undefined)} />;
+
+  const needsPatient = kind !== "grievance";
+  return (
+    <>
+      <h2>{t.privacyTitle}</h2>
+      <p className="muted">{t.privacyHelp}</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {requests.length > 0 && (
+        <>
+          <h3>{t.yourRequests}</h3>
+          <ul className="list">
+            {requests.map((r) => (
+              <li key={r.id}>
+                <div>
+                  <strong>{t[KIND_LABEL[r.kind]]}{r.patient_name ? ` · ${r.patient_name}` : ""}</strong>
+                  <span className="muted">
+                    {t.reference} {r.reference} · {t[STATUS_LABEL[r.status] ?? "statusOpen"]}
+                    {(r.status === "open" || r.status === "in_progress") && <> · {t.dueBy} {formatDay(r.due_at, lang)}</>}
+                  </span>
+                  {r.resolution && <p className="resolution">{r.resolution}</p>}
+                </div>
+                {r.data_available_until && new Date(r.data_available_until) > new Date() && (
+                  <div className="request-action">
+                    <button className="secondary" onClick={async () => {
+                      try { setViewing(await api.myData(token, r.id)); } catch (e) { setError(message(e)); }
+                    }}>{t.viewData}</button>
+                    <span className="muted">{t.availableUntil} {formatDay(r.data_available_until, lang)}</span>
+                  </div>
+                )}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <div className="request-form">
+        <label>{t.requestKind}
+          <select value={kind} onChange={(e) => setKind(e.target.value as DataRequestKind)}>
+            {(Object.keys(KIND_LABEL) as DataRequestKind[]).map((k) => <option key={k} value={k}>{t[KIND_LABEL[k]]}</option>)}
+          </select>
+        </label>
+        <label>{t.requestPatient}
+          <select value={patientId} onChange={(e) => setPatientId(e.target.value)}>
+            {(!needsPatient || patients.length !== 1) && <option value="">{needsPatient ? "—" : t.notOnePatient}</option>}
+            {patients.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
+          </select>
+        </label>
+        <label>{t.requestDetails}
+          <textarea rows={4} maxLength={2000} value={details} onChange={(e) => setDetails(e.target.value)} />
+          <span className="hint">{t.requestDetailsHelp}</span>
+        </label>
+        <button className="primary" disabled={details.trim().length < 5 || (needsPatient && !patientId)} onClick={send}>
+          {t.sendRequest}
+        </button>
+        {sent && <p className="success" role="status">{t.requestSent} · {t.reference} {sent}</p>}
+      </div>
+    </>
+  );
+}
+
+function MyDataView({ t, lang, data, onClose }: { t: Strings; lang: Lang; data: MyData; onClose: () => void }) {
+  const when = (iso: string) => `${formatDay(iso, lang)}, ${formatTime(iso, lang)}`;
+  const words = (s: string | null) => (s ?? "").replace(/_/g, " ");
+  const none = <p className="muted">{t.dataNone}</p>;
+  return (
+    <section className="my-data">
+      <div className="row-actions no-print">
+        <button className="secondary" onClick={() => window.print()}>{t.printData}</button>
+        <button className="link" onClick={onClose}>{t.closeData}</button>
+      </div>
+      <h2>{data.hospital}</h2>
+      <p className="muted">{t.dataPrepared} {when(data.generated_at)}</p>
+
+      <h3>{t.dataPatient}</h3>
+      <dl className="facts">
+        <dt>{t.dataName}</dt><dd>{data.patient.full_name}</dd>
+        <dt>{t.dataNumber}</dt><dd>{data.patient.mrn}</dd>
+        <dt>{t.dataDob}</dt><dd>{data.patient.date_of_birth ?? "—"}</dd>
+      </dl>
+
+      <h3>{t.dataPhones}</h3>
+      {data.phones.length ? <ul className="plain">{data.phones.map((p) => <li key={p}>{p}</li>)}</ul> : none}
+
+      <h3>{t.dataAppointments}</h3>
+      {data.appointments.length ? (
+        <ul className="plain">{data.appointments.map((a) => (
+          <li key={a.starts_at + a.doctor}>{when(a.starts_at)} · {a.doctor}, {a.department} · {words(a.status)}</li>
+        ))}</ul>
+      ) : none}
+
+      <h3>{t.dataConsents}</h3>
+      {data.consent_history.length ? (
+        <ul className="plain">{data.consent_history.map((c, i) => (
+          <li key={i}>{when(c.at)} · {c.phone} · {words(c.channel)}, {words(c.purpose)}: {words(c.action)} ({words(c.source)})</li>
+        ))}</ul>
+      ) : none}
+
+      <h3>{t.dataMessages}</h3>
+      {data.messages.length ? (
+        <ul className="plain">{data.messages.map((m, i) => (
+          <li key={i}>{when(m.at)} · {words(m.direction)} {words(m.channel)} · {m.text ?? words(m.about)} ({words(m.status)})</li>
+        ))}</ul>
+      ) : none}
+
+      <h3>{t.dataCalls}</h3>
+      {data.calls.length ? (
+        <ul className="plain">{data.calls.map((c, i) => (
+          <li key={i}>{when(c.at)} · {words(c.direction)} · {c.duration_seconds ?? 0}s{c.recorded ? ` · ${t.dataRecorded}` : ""}</li>
+        ))}</ul>
+      ) : none}
     </section>
   );
 }

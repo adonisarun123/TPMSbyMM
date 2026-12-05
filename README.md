@@ -6,7 +6,7 @@ in Hyderabad (`ap-south-2`). The system flows are in [docs/Omnichannel-PMS-Syste
 
 ## What's built
 
-Three phases, each on its own branch built on the one before: `phase-1/foundation-booking`, `phase-2/telephony`, `phase-3/operations`.
+Four phases, each on its own branch built on the one before: `phase-1/foundation-booking`, `phase-2/telephony`, `phase-3/operations`, `phase-4/compliance-analytics`.
 
 | Area | What's built |
 |---|---|
@@ -24,6 +24,7 @@ Three phases, each on its own branch built on the one before: `phase-1/foundatio
 | **Phase 3** · Admin | Staff accounts created, edited, disabled (signed out everywhere at once) and authenticator resets, kept in step with Cognito; departments (with neutral public names for sensitive ones), doctors and weekly hours. |
 | **Phase 3** · Front desk | Mark visits attended or no-show; supervisors merge duplicate patient records (old record points at the one kept). |
 | **Phase 3** · Security | Every sign-in recorded in the audit log; the PMS signs out after 15 minutes without use (10 for admins and auditors); 35 days of point-in-time database restore. |
+| **Phase 4** · Data requests | Patients ask to see, correct or erase their data, or raise a grievance, on the booking website (or the desk logs it); each gets a reference and a due date. The grievance officer works them in the PMS; released data is viewable and printable by the patient for 30 days; corrections are logged field by field; an alarm fires when one goes overdue. |
 | **Phase 2** · Break-glass | Records of patients seen in sensitive departments are restricted (except to that department's doctors); opening one needs a reason and a fresh sign-in, lasts 30 minutes, alerts the privacy officer at once, tags every view in the audit log, and is reviewed by the auditor afterwards. |
 
 ## Repository layout
@@ -42,7 +43,7 @@ infra/
   database/         PostgreSQL + Patroni + pgBackRest image
 .github/workflows/  CI and deployment
 docs/               system flows (PDF) and runbooks: disaster recovery, incidents,
-                    break-glass review, provider onboarding
+                    break-glass review, provider onboarding, data requests
 ```
 
 ## Run it locally
@@ -175,3 +176,7 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 | Which records need break-glass | Patients seen in a sensitive department | `backend/src/mmpms/services/access.py` |
 | Reminder call retry | One retry after 30 minutes, then SMS | `MMPMS_VOICE_RETRY_MINUTES` |
 | PMS idle sign-out | 15 minutes (10 for admins and auditors) | `IDLE_MINUTES` in `frontend/pms-web/src/App.tsx` |
+| Online bookings one phone may hold | 4 upcoming | `MMPMS_ONLINE_BOOKINGS_PER_PHONE` |
+| Data request reply target | 30 days (never over 90, the grievance limit in DPDP Rule 14(3)) | `MMPMS_DATA_REQUEST_DUE_DAYS` |
+| Who decides data requests (grievance officer) | The AUDITOR role | `HANDLE_DATA_REQUESTS` in `backend/src/mmpms/roles.py` |
+| How long released data stays viewable | 30 days | `MMPMS_DATA_ACCESS_DOWNLOAD_DAYS` |
