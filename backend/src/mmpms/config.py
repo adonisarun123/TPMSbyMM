@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     ws_recheck_seconds: int = 30  # how often an open agent socket re-checks the token and account
     wrap_up_seconds: int = 45
 
+    # Reports: service targets the supervisors are measured against
+    call_answer_sla_seconds: int = 30  # an inbound call counts as on target if answered this fast
+    call_answer_sla_target: float = 0.8  # share of inbound calls that should be on target
+    callback_sla_hours: int = 4  # call-list tasks should be closed within this
+
     # Break-glass access
     break_glass_minutes: int = 30
     break_glass_reauth_minutes: int = 5

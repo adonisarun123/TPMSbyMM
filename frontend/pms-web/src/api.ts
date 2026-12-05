@@ -85,6 +85,24 @@ export type AuditEntry = {
 };
 export type StaffMember = { id: string; email: string; full_name: string; role: Role; is_active: boolean };
 export type DataRequestKind = "access" | "correction" | "erasure" | "grievance";
+export type Report = {
+  from: string; to: string;
+  calls: {
+    offered: number; answered: number; abandoned: number; answer_rate: number | null; abandon_rate: number | null;
+    answered_within_target: number; service_level: number | null; target_seconds: number; target_rate: number;
+    average_wait_seconds: number | null; outbound: number; outbound_connected: number;
+  };
+  callbacks: {
+    created: number; closed: number; closed_within_target: number; within_target_rate: number | null;
+    target_hours: number; median_hours_to_close: number | null; open_now: number;
+  };
+  messages: {
+    template: string; channel: string; sent: number; delivered: number; read: number; failed: number;
+    delivery_rate: number | null; read_rate: number | null; failure_rate: number | null;
+  }[];
+  appointments: { total: number; by_source: Record<string, number>; by_status: Record<string, number>; no_show_rate: number | null };
+  daily: { day: string; inbound: number; answered: number; abandoned: number }[];
+};
 export type DataRequestRow = {
   id: string; reference: string; kind: DataRequestKind; status: string; channel: string; details: string;
   received_at: string; due_at: string; overdue: boolean; patient_id: string | null; patient_mrn: string | null;
@@ -114,6 +132,7 @@ export const api = {
     call<void>(`/api/patients/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
   logDataRequest: (patientId: string, body: { kind: DataRequestKind; contact_point_id: string; details: string }) =>
     post<DataRequestRow>(`/api/patients/${patientId}/data-requests`, body),
+  reports: (from: string, to: string) => call<Report>(`/api/reports?from=${from}&to=${to}`),
   dataRequests: (state: "open" | "closed") => call<DataRequestRow[]>(`/api/data-requests?state=${state}`),
   decideDataRequest: (id: string, status: "in_progress" | "done" | "rejected", resolution?: string) =>
     post<DataRequestRow>(`/api/data-requests/${id}/decision`, { status, resolution }),

@@ -5,6 +5,11 @@ export const KIND_NAMES: Record<DataRequestKind, string> = {
   access: "See their data", correction: "Correction", erasure: "Erasure", grievance: "Grievance",
 };
 
+const ASKED_FROM: Record<string, string> = {
+  self: "the patient's own phone", guardian: "a guardian's phone", family: "a family member's phone",
+  caretaker: "a caretaker's phone",
+};
+
 // What "done" means for each kind; shown next to the buttons so the officer knows what happens.
 const DONE_MEANS: Record<DataRequestKind, string> = {
   access: "Releasing lets the phone that asked view this patient's data on the website for 30 days. Check the relation first: a phone that is not the patient's own or a guardian's needs proof of identity.",
@@ -50,7 +55,7 @@ export default function DataRequests() {
               <dl className="facts">
                 <dt>Received</dt><dd>{dateTimeOf(r.received_at)} · {r.channel === "web" ? "website" : `desk (${r.raised_by ?? "staff"})`}</dd>
                 <dt>Due</dt><dd>{dateOf(r.due_at)}</dd>
-                <dt>Patient</dt><dd>{r.patient_mrn ? <span className="mono">{r.patient_mrn}</span> : "—"}{r.relation && ` · asked from the ${r.relation}'s phone ${r.phone_masked}`}</dd>
+                <dt>Patient</dt><dd>{r.patient_mrn ? <span className="mono">{r.patient_mrn}</span> : "—"}{r.relation && ` · asked from ${ASKED_FROM[r.relation] ?? `a ${r.relation}'s phone`} ${r.phone_masked}`}</dd>
                 {r.handled_by && <><dt>Handled by</dt><dd>{r.handled_by}</dd></>}
               </dl>
               <blockquote className="request-text">{r.details}</blockquote>

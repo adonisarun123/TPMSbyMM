@@ -42,9 +42,12 @@ def downgrade() -> None:
         DROP TABLE IF EXISTS calls;
         ALTER TABLE staff_users DROP COLUMN IF EXISTS phone, DROP COLUMN IF EXISTS telephony_agent_id,
             DROP COLUMN IF EXISTS department_id;
+        -- Rows of the kinds this phase added can't stay once its checks are restored.
+        DELETE FROM scheduled_jobs WHERE kind NOT IN ('booking_confirmation', 'send_reminder', 'fallback_check');
         ALTER TABLE scheduled_jobs DROP CONSTRAINT scheduled_jobs_kind_check;
         ALTER TABLE scheduled_jobs ADD CONSTRAINT scheduled_jobs_kind_check
             CHECK (kind IN ('booking_confirmation', 'send_reminder', 'fallback_check'));
+        DELETE FROM call_tasks WHERE reason NOT IN ('reminder_unreached', 'reschedule_request');
         ALTER TABLE call_tasks DROP CONSTRAINT call_tasks_reason_check;
         ALTER TABLE call_tasks ADD CONSTRAINT call_tasks_reason_check
             CHECK (reason IN ('reminder_unreached', 'reschedule_request'));

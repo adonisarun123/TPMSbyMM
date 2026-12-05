@@ -14,6 +14,7 @@ import Setup from "./pages/Setup";
 import Presence from "./pages/Presence";
 import Reviews from "./pages/Reviews";
 import DataRequests from "./pages/DataRequests";
+import Reports from "./pages/Reports";
 import AgentConsole from "./AgentConsole";
 
 // Mirrors backend/src/mmpms/roles.py. The server enforces these; the menu only hides what can't be used.
@@ -32,6 +33,7 @@ const NAV: { to: string; label: string; roles: Role[] }[] = [
   { to: "/calls", label: "Call list", roles: CALL_LIST },
   { to: "/inbox", label: "WhatsApp inbox", roles: INBOX },
   { to: "/agents", label: "Agents", roles: ["SUPERVISOR"] },
+  { to: "/reports", label: "Reports", roles: ["SUPERVISOR", "ADMIN"] },
   { to: "/audit", label: "Audit log", roles: ["AUDITOR"] },
   { to: "/reviews", label: "Break-glass reviews", roles: ["AUDITOR"] },
   { to: "/data-requests", label: "Data requests", roles: ["AUDITOR"] },
@@ -122,6 +124,7 @@ export default function App() {
           {can(["AUDITOR"]) && <Route path="/reviews" element={<Reviews />} />}
           {can(["AUDITOR"]) && <Route path="/data-requests" element={<DataRequests />} />}
           {can(["SUPERVISOR"]) && <Route path="/agents" element={<Presence />} />}
+          {can(["SUPERVISOR", "ADMIN"]) && <Route path="/reports" element={<Reports />} />}
           {can(["ADMIN"]) && <Route path="/staff" element={<Staff selfId={me.id} />} />}
           {can(["ADMIN"]) && <Route path="/setup" element={<Setup />} />}
           <Route path="*" element={<Navigate to={home} replace />} />

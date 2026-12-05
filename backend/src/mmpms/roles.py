@@ -43,3 +43,4 @@ MERGE_PATIENTS = frozenset({Role.SUPERVISOR})
 HANDLE_DATA_REQUESTS = frozenset({Role.AUDITOR})
 LOG_DATA_REQUESTS = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})  # for patients at the desk
 CORRECT_PATIENTS = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})  # fix name, date of birth, etc.
+VIEW_REPORTS = frozenset({Role.ADMIN, Role.SUPERVISOR})  # counts and rates only, never a patient

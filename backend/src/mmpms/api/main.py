@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
 
-from mmpms.api.routers import admin, calls, privacy, public, realtime, staff, webhooks
+from mmpms.api.routers import admin, calls, privacy, public, realtime, reports, staff, webhooks
 from mmpms.config import get_settings
 from mmpms.context import RequestInfo, request_info
 from mmpms.db import get_engine
@@ -81,6 +81,7 @@ def create_app() -> FastAPI:
     app.include_router(admin.router)
     app.include_router(privacy.public_router)
     app.include_router(privacy.staff_router)
+    app.include_router(reports.router)
     app.include_router(realtime.router)
     app.include_router(webhooks.router)
     if settings.is_dev:

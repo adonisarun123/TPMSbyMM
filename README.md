@@ -25,6 +25,7 @@ Four phases, each on its own branch built on the one before: `phase-1/foundation
 | **Phase 3** · Front desk | Mark visits attended or no-show; supervisors merge duplicate patient records (old record points at the one kept). |
 | **Phase 3** · Security | Every sign-in recorded in the audit log; the PMS signs out after 15 minutes without use (10 for admins and auditors); 35 days of point-in-time database restore. |
 | **Phase 4** · Data requests | Patients ask to see, correct or erase their data, or raise a grievance, on the booking website (or the desk logs it); each gets a reference and a due date. The grievance officer works them in the PMS; released data is viewable and printable by the patient for 30 days; corrections are logged field by field; an alarm fires when one goes overdue. |
+| **Phase 4** · Reports | For supervisors and admins, counts and rates only: inbound calls, answer and abandon rates, average wait, share answered within 30 seconds against an 80% target, callbacks closed within 4 hours, message delivery and read rates by template and channel, and bookings by source, with a daily calls chart. |
 | **Phase 2** · Break-glass | Records of patients seen in sensitive departments are restricted (except to that department's doctors); opening one needs a reason and a fresh sign-in, lasts 30 minutes, alerts the privacy officer at once, tags every view in the audit log, and is reviewed by the auditor afterwards. |
 
 ## Repository layout
@@ -177,6 +178,8 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 | Reminder call retry | One retry after 30 minutes, then SMS | `MMPMS_VOICE_RETRY_MINUTES` |
 | PMS idle sign-out | 15 minutes (10 for admins and auditors) | `IDLE_MINUTES` in `frontend/pms-web/src/App.tsx` |
 | Online bookings one phone may hold | 4 upcoming | `MMPMS_ONLINE_BOOKINGS_PER_PHONE` |
+| Call answer target | 80% of inbound calls answered within 30 seconds | `MMPMS_CALL_ANSWER_SLA_TARGET`, `MMPMS_CALL_ANSWER_SLA_SECONDS` |
+| Callback target | Call-list tasks closed within 4 hours | `MMPMS_CALLBACK_SLA_HOURS` |
 | Data request reply target | 30 days (never over 90, the grievance limit in DPDP Rule 14(3)) | `MMPMS_DATA_REQUEST_DUE_DAYS` |
 | Who decides data requests (grievance officer) | The AUDITOR role | `HANDLE_DATA_REQUESTS` in `backend/src/mmpms/roles.py` |
 | How long released data stays viewable | 30 days | `MMPMS_DATA_ACCESS_DOWNLOAD_DAYS` |

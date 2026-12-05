@@ -509,6 +509,7 @@ function Privacy({ t, lang, token }: { t: Strings; lang: Lang; token: string }) 
             {(!needsPatient || patients.length !== 1) && <option value="">{needsPatient ? "—" : t.notOnePatient}</option>}
             {patients.map((p) => <option key={p.id} value={p.id}>{p.full_name}</option>)}
           </select>
+          {needsPatient && patients.length === 0 && <span className="hint">{t.noPatients}</span>}
         </label>
         <label>{t.requestDetails}
           <textarea rows={4} maxLength={2000} value={details} onChange={(e) => setDetails(e.target.value)} />
@@ -540,7 +541,9 @@ function MyDataView({ t, lang, data, onClose }: { t: Strings; lang: Lang; data: 
       <dl className="facts">
         <dt>{t.dataName}</dt><dd>{data.patient.full_name}</dd>
         <dt>{t.dataNumber}</dt><dd>{data.patient.mrn}</dd>
-        <dt>{t.dataDob}</dt><dd>{data.patient.date_of_birth ?? "—"}</dd>
+        <dt>{t.dataDob}</dt><dd>{data.patient.date_of_birth
+          ? new Date(`${data.patient.date_of_birth}T00:00:00`).toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", { day: "numeric", month: "long", year: "numeric" })
+          : "—"}</dd>
       </dl>
 
       <h3>{t.dataPhones}</h3>
