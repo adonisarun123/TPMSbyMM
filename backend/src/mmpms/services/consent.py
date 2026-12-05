@@ -12,7 +12,7 @@ from mmpms.errors import BadRequest
 from mmpms.models import Appointment, ConsentEvent, ScheduledJob
 
 CHANNELS = ("whatsapp", "sms", "voice", "email")
-PURPOSES = ("appointment_reminders", "service_updates", "marketing")
+PURPOSES = ("appointment_reminders", "service_updates", "marketing", "follow_up_care")
 REMINDER_CHANNELS = ("whatsapp", "sms")
 
 

@@ -238,5 +238,7 @@ def record_outcome(session: Session, appointment: Appointment, actor: Actor, sta
         raise BadRequest("outcome must be attended or no_show")
     appointment.status_changed_by_staff_id = staff_id
     reminders.cancel_pending(session, appointment.id, f"appointment {appointment.status}")
+    if outcome == "attended":
+        reminders.plan_follow_up(session, appointment)
     audit.record(session, actor, f"appointment.{outcome}", entity_type="appointment", entity_id=appointment.id,
                  patient_id=appointment.patient_id)

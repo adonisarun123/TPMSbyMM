@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { api, Appointment, errorText, timeOf, today } from "../api";
+import { api, Appointment, DelayDoctor, DelaySent, errorText, timeOf, today } from "../api";
 import SlotPicker from "./SlotPicker";
 
-export default function Appointments({ canManage, canRecord }: { canManage: boolean; canRecord: boolean }) {
+type Props = { canManage: boolean; canRecord: boolean; canDelay: boolean };
+
+export default function Appointments({ canManage, canRecord, canDelay }: Props) {
   const [day, setDay] = useState(today());
   const [rows, setRows] = useState<Appointment[]>([]);
   const [error, setError] = useState<string>();
   const [cancelling, setCancelling] = useState<string>();
   const [reason, setReason] = useState("");
   const [moving, setMoving] = useState<Appointment>();
+  const [delaying, setDelaying] = useState(false);
 
   const load = useCallback(() => {
     api.appointments(day).then(setRows).catch((e) => setError(errorText(e)));
@@ -25,9 +28,13 @@ export default function Appointments({ canManage, canRecord }: { canManage: bool
     <section>
       <header className="page-head">
         <h1>Appointments</h1>
-        <input type="date" aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} />
+        <div className="row-actions">
+          {canDelay && <button className="secondary" onClick={() => setDelaying(true)}>Doctor running late</button>}
+          <input type="date" aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} />
+        </div>
       </header>
       {error && <p className="error" role="alert">{error}</p>}
+      {delaying && <DelayPanel onClose={() => setDelaying(false)} />}
       {rows.length === 0 ? <p className="empty">No appointments on this day.</p> : (
         <table className="table">
           <thead>
@@ -91,5 +98,82 @@ export default function Appointments({ canManage, canRecord }: { canManage: bool
         </div>
       )}
     </section>
+  );
+}
+
+const DELAYS = [15, 30, 45, 60, 90, 120];
+
+function DelayPanel({ onClose }: { onClose: () => void }) {
+  const [doctors, setDoctors] = useState<DelayDoctor[]>();
+  const [choice, setChoice] = useState<{ doctorId: string; start: string }>();
+  const [minutes, setMinutes] = useState(30);
+  const [result, setResult] = useState<DelaySent>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  const load = useCallback(() => { api.delayOverview().then(setDoctors).catch((e) => setError(errorText(e))); }, []);
+  useEffect(load, [load]);
+
+  const chosen = doctors?.find((d) => d.doctor_id === choice?.doctorId);
+  const session = chosen?.sessions.find((s) => s.start === choice?.start);
+
+  async function send() {
+    if (!choice) return;
+    setError(undefined);
+    setBusy(true);
+    try { setResult(await api.sendDelay(choice.doctorId, choice.start, minutes)); setChoice(undefined); load(); }
+    catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+
+  return (
+    <div className="panel">
+      <h2>Tell patients the doctor is running late</h2>
+      <p className="muted">
+        Today only. Goes to everyone whose appointment in that session is still ahead, by WhatsApp or else SMS,
+        if their phone agreed to appointment messages. The message gives their time and the delay, never the doctor's name.
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {result && (
+        <p className="ok" role="status">
+          Sent to {result.sent} of {result.recipients}.
+          {result.not_reached > 0 && ` Not reached (no consent to messages): ${result.not_reached_times.join(", ")}; please phone them.`}
+          {result.failed > 0 && ` Not delivered: ${result.failed_times.join(", ")}.`}
+        </p>
+      )}
+      {!doctors ? <p className="muted">Loading…</p> : doctors.length === 0 ? (
+        <p className="empty">No appointments still to come today.</p>
+      ) : (
+        <ul className="sessions">
+          {doctors.flatMap((d) => d.sessions.map((s) => {
+            const on = choice?.doctorId === d.doctor_id && choice.start === s.start;
+            return (
+              <li key={`${d.doctor_id}-${s.start}`} className={on ? "on" : undefined}>
+                <span>
+                  <strong>{d.doctor_name}</strong> <span className="muted">· {d.department_name} · {s.start}–{s.end}</span>
+                  <span className="sub small-text muted">
+                    {" "}{s.waiting} still to be seen, {s.reachable} can be messaged
+                    {s.last_notice && ` · last notice ${timeOf(s.last_notice.at)} (${s.last_notice.delay_minutes} min, sent to ${s.last_notice.sent})`}
+                  </span>
+                </span>
+                <button className="small" aria-pressed={on} onClick={() => { setResult(undefined); setChoice({ doctorId: d.doctor_id, start: s.start }); }}>
+                  {on ? "Chosen" : "Choose"}
+                </button>
+              </li>
+            );
+          }))}
+        </ul>
+      )}
+      {doctors && doctors.length > 0 ? <div className="row-actions">
+        <label className="inline">Running about
+          <select value={minutes} onChange={(e) => setMinutes(Number(e.target.value))}>
+            {DELAYS.map((m) => <option key={m} value={m}>{m} minutes</option>)}
+          </select>
+        </label>
+        <button className="primary" disabled={!session || session.reachable === 0 || busy} onClick={send}>
+          {session ? `Tell ${session.reachable} patient${session.reachable === 1 ? "" : "s"}` : "Choose a session"}
+        </button>
+        <button className="link" onClick={onClose}>Close</button>
+      </div> : <div className="row-actions"><button className="link" onClick={onClose}>Close</button></div>}
+    </div>
   );
 }

@@ -1,14 +1,22 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
-  api, ApiError, CallRow, DataRequestKind, dateOf, dateTimeOf, errorText, PatientDetail as Detail, TimelineItem,
+  api, ApiError, CallRow, DataRequestKind, dateOf, dateTimeOf, errorText, PatientDetail as Detail, SendOptions,
+  TimelineItem,
 } from "../api";
 import { signInAgain } from "../auth";
 import SlotPicker from "./SlotPicker";
 import { KIND_NAMES } from "./DataRequests";
+import { PURPOSE_NAMES } from "./Templates";
 
 const CHANNELS = ["whatsapp", "sms", "voice"] as const;
 const CHANNEL_NAMES: Record<string, string> = { whatsapp: "WhatsApp", sms: "SMS", voice: "Phone call" };
+// Each purpose is consented to separately, per channel.
+const CONSENT_ROWS = [
+  ...CHANNELS.map((channel) => ({ channel, purpose: "appointment_reminders", label: `${CHANNEL_NAMES[channel]} reminders` })),
+  { channel: "whatsapp", purpose: "follow_up_care", label: "WhatsApp follow-ups after visits" },
+  { channel: "sms", purpose: "follow_up_care", label: "SMS follow-ups after visits" },
+];
 const REASONS: Record<string, string> = {
   emergency_treatment: "Emergency treatment",
   patient_on_line: "Patient is on the line asking for help",
@@ -22,7 +30,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
   const { id = "" } = useParams();
   const navigate = useNavigate();
   const [merging, setMerging] = useState(false);
-  const [panel, setPanel] = useState<"correct" | "request">();
+  const [panel, setPanel] = useState<"correct" | "request" | "send">();
   const [patient, setPatient] = useState<Detail>();
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
@@ -78,6 +86,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
           </p>
         </div>
         <div className="row-actions">
+          <button className="secondary" onClick={() => setPanel("send")}>Send message</button>
           {canCorrect && <button className="secondary" onClick={() => setPanel("correct")}>Correct details</button>}
           {canCorrect && <button className="secondary" onClick={() => setPanel("request")}>Log data request</button>}
           {canMerge && <button className="secondary" onClick={() => setMerging(true)}>Merge duplicate</button>}
@@ -89,6 +98,8 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
       {error && <p className="error" role="alert">{error}</p>}
       {notice && <p className="ok" role="status">{notice}</p>}
 
+      {panel === "send" && <SendPanel patient={patient} onClose={() => setPanel(undefined)}
+        onSent={(text) => { setPanel(undefined); setNotice(text); load(); }} />}
       {panel === "correct" && <CorrectPanel patient={patient} onClose={() => setPanel(undefined)}
         onSaved={() => { setPanel(undefined); setNotice("Details corrected."); load(); }} />}
       {panel === "request" && <DataRequestPanel patient={patient} onClose={() => setPanel(undefined)}
@@ -110,11 +121,11 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
         </div>
       )}
 
-      <h2>Phone numbers and reminder consent</h2>
+      <h2>Phone numbers and consent</h2>
       <div className="cards">
         {patient.contacts.map((c) => {
-          const granted = (channel: string) =>
-            c.consents.some((x) => x.channel === channel && x.purpose === "appointment_reminders" && x.action === "granted");
+          const granted = (channel: string, purpose: string) =>
+            c.consents.some((x) => x.channel === channel && x.purpose === purpose && x.action === "granted");
           return (
             <div className="contact" key={c.contact_point_id}>
               <div className="contact-head">
@@ -125,15 +136,15 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
                 <button className="small" onClick={() => act(() => api.startCall(patient.id, c.contact_point_id),
                   "Calling your phone first. Pick up and you'll be connected to the patient.")}>Call</button>
               )}
-              {CHANNELS.map((channel) => (
-                <div className="consent-row" key={channel}>
-                  <span>{CHANNEL_NAMES[channel]} reminders</span>
-                  <span className={granted(channel) ? "chip confirmed" : "chip cancelled"}>{granted(channel) ? "on" : "off"}</span>
+              {CONSENT_ROWS.map(({ channel, purpose, label }) => (
+                <div className="consent-row" key={`${channel}-${purpose}`}>
+                  <span>{label}</span>
+                  <span className={granted(channel, purpose) ? "chip confirmed" : "chip cancelled"}>{granted(channel, purpose) ? "on" : "off"}</span>
                   {canManage && (
                     <button className="small" onClick={() => act(() => api.recordConsent(patient.id, {
-                      contact_point_id: c.contact_point_id, channel, purpose: "appointment_reminders",
-                      action: granted(channel) ? "withdrawn" : "granted", source: "phone",
-                    }), "Consent recorded.")}>{granted(channel) ? "Withdraw" : "Record consent"}</button>
+                      contact_point_id: c.contact_point_id, channel, purpose,
+                      action: granted(channel, purpose) ? "withdrawn" : "granted", source: "phone",
+                    }), "Consent recorded.")}>{granted(channel, purpose) ? "Withdraw" : "Record consent"}</button>
                   )}
                 </div>
               ))}
@@ -357,6 +368,116 @@ function MergePanel({ patientId, patientName, onClose, onMerged }: {
         ))}
       </ul>
       <button className="link" onClick={onClose}>Close</button>
+    </div>
+  );
+}
+
+function SendPanel({ patient, onClose, onSent }: { patient: Detail; onClose: () => void; onSent: (text: string) => void }) {
+  const [options, setOptions] = useState<SendOptions>();
+  const [contactId, setContactId] = useState("");
+  const [key, setKey] = useState("");
+  const [channels, setChannels] = useState<string[]>([]);
+  const [appointmentId, setAppointmentId] = useState("");
+  const [preview, setPreview] = useState<{ channel: string; language: string; text: string }[]>();
+  const [error, setError] = useState<string>();
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    api.sendOptions(patient.id)
+      .then((o) => { setOptions(o); setContactId(o.contacts[0]?.contact_point_id ?? ""); })
+      .catch((e) => setError(errorText(e)));
+  }, [patient.id]);
+
+  const contact = options?.contacts.find((c) => c.contact_point_id === contactId);
+  const template = options?.templates.find((t) => t.key === key);
+  const agreed = (channel: string) => !!template && !!contact?.consented[template.purpose]?.includes(channel);
+  const appointments = (options?.appointments ?? []).filter((a) =>
+    template?.purpose === "follow_up_care" ? a.status === "completed" : a.status !== "completed");
+
+  // Start from the channels this phone agreed to; WhatsApp first.
+  useEffect(() => {
+    setChannels(template ? template.channels.filter(agreed).slice(0, 1) : []);
+    setAppointmentId("");
+  }, [key, contactId]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { setPreview(undefined); setError(undefined); }, [key, contactId, channels, appointmentId]);
+
+  const request = () => ({
+    patient_id: patient.id, contact_point_id: contactId, template_key: key, channels,
+    appointment_id: template?.needs_appointment ? appointmentId || null : null,
+  });
+  const ready = !!template && channels.length > 0 && (!template.needs_appointment || !!appointmentId);
+
+  async function run(step: "preview" | "send") {
+    setError(undefined);
+    setBusy(true);
+    try {
+      if (step === "preview") setPreview(await api.previewMessage(request()));
+      else {
+        const sent = await api.sendMessage(request());
+        const ok = sent.filter((m) => m.status !== "failed").map((m) => CHANNEL_NAMES[m.channel]);
+        const failed = sent.filter((m) => m.status === "failed").map((m) => `${CHANNEL_NAMES[m.channel]} (${m.error_code})`);
+        onSent([ok.length ? `Sent by ${ok.join(" and ")}.` : "", failed.length ? `Not accepted: ${failed.join(", ")}.` : ""].join(" ").trim());
+      }
+    } catch (e) { setError(errorText(e)); } finally { setBusy(false); }
+  }
+
+  const channelOrder = ["whatsapp", "sms"].filter((ch) => template?.channels.includes(ch));
+  return (
+    <div className="panel">
+      <h2>Send a message</h2>
+      <p className="muted">Only approved templates. The system fills in every value, so nothing typed here reaches the patient.</p>
+      {error && <p className="error" role="alert">{error}</p>}
+      {!options ? <p className="muted">Loading…</p> : options.templates.length === 0 ? (
+        <p className="empty">There are no messages your role can send.</p>
+      ) : (
+        <>
+          <div className="grid-form">
+            <label>To
+              <select value={contactId} onChange={(e) => setContactId(e.target.value)}>
+                {options.contacts.map((c) => <option key={c.contact_point_id} value={c.contact_point_id}>{c.phone_masked} ({c.relation})</option>)}
+              </select>
+            </label>
+            <label>Message
+              <select value={key} onChange={(e) => setKey(e.target.value)}>
+                <option value="">Choose…</option>
+                {options.templates.map((t) => <option key={t.key} value={t.key}>{t.description ?? t.key.replace(/_/g, " ")}</option>)}
+              </select>
+            </label>
+            {template?.needs_appointment && (
+              <label>About
+                <select value={appointmentId} onChange={(e) => setAppointmentId(e.target.value)}>
+                  <option value="">{appointments.length ? "Choose the appointment…" : template.purpose === "follow_up_care" ? "No visits in the last 30 days" : "No upcoming appointments"}</option>
+                  {appointments.map((a) => <option key={a.id} value={a.id}>{dateTimeOf(a.starts_at)} · {a.doctor_name}</option>)}
+                </select>
+              </label>
+            )}
+          </div>
+          {template && (
+            <fieldset className="checks">
+              <legend>Send by ({PURPOSE_NAMES[template.purpose] ?? template.purpose})</legend>
+              {channelOrder.map((ch) => (
+                <label key={ch} className="check">
+                  <input type="checkbox" disabled={!agreed(ch)} checked={channels.includes(ch)}
+                    onChange={(e) => setChannels(e.target.checked ? [...channels, ch] : channels.filter((x) => x !== ch))} />
+                  <span>{CHANNEL_NAMES[ch]}{!agreed(ch) && <span className="muted"> (this phone hasn't agreed)</span>}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
+          {preview?.map((p) => (
+            <div key={p.channel}>
+              <span className="preview-label">{CHANNEL_NAMES[p.channel]}, {p.language === "hi" ? "Hindi" : "English"}</span>
+              <p className="preview">{p.text}</p>
+            </div>
+          ))}
+          <div className="row-actions">
+            {preview
+              ? <button className="primary" disabled={busy} onClick={() => run("send")}>Send now</button>
+              : <button className="secondary" disabled={!ready || busy} onClick={() => run("preview")}>Preview</button>}
+            <button className="link" onClick={onClose}>Close</button>
+          </div>
+        </>
+      )}
     </div>
   );
 }

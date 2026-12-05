@@ -26,6 +26,9 @@ Four phases, each on its own branch built on the one before: `phase-1/foundation
 | **Phase 3** · Security | Every sign-in recorded in the audit log; the PMS signs out after 15 minutes without use (10 for admins and auditors); 35 days of point-in-time database restore. |
 | **Phase 4** · Data requests | Patients ask to see, correct or erase their data, or raise a grievance, on the booking website (or the desk logs it); each gets a reference and a due date. The grievance officer works them in the PMS; released data is viewable and printable by the patient for 30 days; corrections are logged field by field; an alarm fires when one goes overdue. |
 | **Phase 4** · Reports | For supervisors and admins, counts and rates only: inbound calls, answer and abandon rates, average wait, share answered within 30 seconds against an 80% target, callbacks closed within 4 hours, message delivery and read rates by template and channel, and bookings by source, with a daily calls chart. |
+| **Phase 4** · Message templates | Maker-checker: an admin drafts a version using only system-filled values (checked for clinical words and sensitive department names), an auditor approves or sends it back, and the admin turns it on with the Meta template name or DLT ID once the provider approves. Wording is fixed once in review (enforced in the database); one version in use per template, channel and language. |
+| **Phase 4** · Sending by hand | From the patient record: an approved template the role may send, on the channels that phone agreed to, previewed, then sent and audited; no repeat to the same phone within 10 minutes. Front desk and supervisors tell everyone still to be seen in a doctor's session that the doctor is running late (own department only, once per 20 minutes per session). |
+| **Phase 4** · Follow-up | Patients agree separately, per channel, to one message 3 days after a visit (booking website, My bookings or staff). Sent at 11:00 IST only if the visit was marked attended and consent still holds; doctors can also send it by hand. |
 | **Phase 2** · Break-glass | Records of patients seen in sensitive departments are restricted (except to that department's doctors); opening one needs a reason and a fresh sign-in, lasts 30 minutes, alerts the privacy officer at once, tags every view in the audit log, and is reviewed by the auditor afterwards. |
 
 ## Repository layout
@@ -44,7 +47,7 @@ infra/
   database/         PostgreSQL + Patroni + pgBackRest image
 .github/workflows/  CI and deployment
 docs/               system flows (PDF) and runbooks: disaster recovery, incidents,
-                    break-glass review, provider onboarding, data requests
+                    break-glass review, provider onboarding, data requests, message templates
 ```
 
 ## Run it locally
@@ -149,8 +152,9 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.p
    DOCTOR, AUDITOR); add a matching `staff_users` row with `external_sub` set to their Cognito `sub`.
 5. Set the GitHub environment variables listed at the top of `.github/workflows/deploy.yml`.
 6. When provider accounts exist, put their credentials into the `<name>/providers` secret and set
-   `MMPMS_WHATSAPP_PROVIDER=meta`. Replace the `DLT-PLACEHOLDER-*` template IDs with the IDs
-   issued on the DLT platform, and register the WhatsApp templates in `mmpms/seed.py` with Meta.
+   `MMPMS_WHATSAPP_PROVIDER=meta`. Register every template with Meta and on DLT and replace the
+   `DLT-PLACEHOLDER-*` IDs through PMS → Message templates; see
+   [docs/runbooks/message-templates.md](docs/runbooks/message-templates.md).
 7. Exotel, WhatsApp and DLT: follow [docs/runbooks/provider-onboarding.md](docs/runbooks/provider-onboarding.md).
    In short, for Exotel: in `app_settings` set `MMPMS_TELEPHONY_PROVIDER=exotel`, `MMPMS_EXOTEL_SID`,
    `MMPMS_EXOTEL_CALLER_ID` (the ExoPhone) and `MMPMS_RECORDING_URL_PREFIXES` (where Exotel serves
@@ -183,3 +187,8 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 | Data request reply target | 30 days (never over 90, the grievance limit in DPDP Rule 14(3)) | `MMPMS_DATA_REQUEST_DUE_DAYS` |
 | Who decides data requests (grievance officer) | The AUDITOR role | `HANDLE_DATA_REQUESTS` in `backend/src/mmpms/roles.py` |
 | How long released data stays viewable | 30 days | `MMPMS_DATA_ACCESS_DOWNLOAD_DAYS` |
+| Who drafts and who approves templates | Admin drafts, auditor approves | `MANAGE_TEMPLATES`, `APPROVE_TEMPLATES` in `backend/src/mmpms/roles.py` |
+| Who sends each template by hand | Confirmation and reminder: agents, front desk, supervisors. Follow-up: doctors, supervisors | Chosen per template version in PMS → Message templates |
+| Who sends "doctor running late" notices | Front desk and supervisors (the spec's department coordinator); only their department's doctors if their account has one | `SEND_DELAY_NOTICES` in `backend/src/mmpms/roles.py` |
+| Gap between delay notices to one session | 20 minutes | `MMPMS_DELAY_NOTICE_GAP_MINUTES` |
+| Follow-up after a visit | 3 days later at 11:00 IST, only with follow-up consent (0 turns it off) | `MMPMS_FOLLOW_UP_AFTER_DAYS` |

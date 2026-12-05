@@ -44,3 +44,11 @@ HANDLE_DATA_REQUESTS = frozenset({Role.AUDITOR})
 LOG_DATA_REQUESTS = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})  # for patients at the desk
 CORRECT_PATIENTS = frozenset({Role.SUPERVISOR, Role.AGENT, Role.FRONT_DESK})  # fix name, date of birth, etc.
 VIEW_REPORTS = frozenset({Role.ADMIN, Role.SUPERVISOR})  # counts and rates only, never a patient
+# Messages. Each template also lists the roles that may send it by hand (chosen when it is drafted).
+SEND_NOTIFICATIONS = VIEW_PATIENTS  # the send drawer on the patient record
+# "Doctor is running late" to everyone waiting in a session. Staff with a department set only send
+# for that department's doctors.
+SEND_DELAY_NOTICES = frozenset({Role.SUPERVISOR, Role.FRONT_DESK})
+VIEW_TEMPLATES = frozenset({Role.ADMIN, Role.AUDITOR})
+MANAGE_TEMPLATES = frozenset({Role.ADMIN})  # maker: drafts, sends for review, turns on after the provider approves
+APPROVE_TEMPLATES = frozenset({Role.AUDITOR})  # checker

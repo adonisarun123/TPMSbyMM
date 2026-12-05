@@ -122,6 +122,11 @@ def book(body: PublicBookingIn, session_: BookingSession = Depends(booking_sessi
                            action="granted", source="web", actor=actor, patient_id=patient.id, given_by=given_by,
                            notice_language=details.preferred_language,
                            evidence={"notice_version": body.notice_version})
+        if chosen and body.consent.follow_up and channel in ("whatsapp", "sms"):
+            consent.record(db, contact_point_id=contact.id, channel=channel, purpose="follow_up_care",
+                           action="granted", source="web", actor=actor, patient_id=patient.id, given_by=given_by,
+                           notice_language=details.preferred_language,
+                           evidence={"notice_version": body.notice_version})
 
     appointment = booking.book(db, doctor_id=body.doctor_id, starts_at=body.starts_at, patient=patient,
                                contact=contact, source="web", actor=actor)

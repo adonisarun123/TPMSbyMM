@@ -48,6 +48,7 @@ from mmpms.models import (
     Department,
     Doctor,
     Message,
+    MessageTemplate,
     Patient,
     PatientContact,
     StaffUser,
@@ -194,9 +195,13 @@ def timeline(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_wi
                                               "source": a.source}))
     for m in db.scalars(select(Message).where(Message.patient_id == patient.id)):
         verb = "Received" if m.direction == "inbound" else "Sent"
+        template = db.get(MessageTemplate, m.template_id) if m.template_id else None
+        what = f": {template.description or template.key.replace('_', ' ')}" if template else ""
+        sender = db.get(StaffUser, m.sent_by_staff_id) if m.sent_by_staff_id else None
+        by = f" by {sender.full_name}" if sender else ""
         items.append(TimelineItemOut(at=m.created_at, kind="message",
-                                     summary=f"{verb} {m.channel.upper() if m.channel == 'sms' else 'WhatsApp'} "
-                                             f"({m.status})",
+                                     summary=f"{verb} {m.channel.upper() if m.channel == 'sms' else 'WhatsApp'}"
+                                             f"{what}{by} ({m.status})",
                                      details={"text": m.body_text, "button": m.button_payload,
                                               "fallback": m.fallback_state}))
     # Consent belongs to the phone, not the person: a STOP sent from a shared family phone changes

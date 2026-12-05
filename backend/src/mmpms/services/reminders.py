@@ -1,4 +1,4 @@
-"""Scheduled jobs: booking confirmations, reminders and the SMS fallback.
+"""Scheduled jobs: booking confirmations, reminders, the SMS fallback and post-visit follow-ups.
 
 Jobs are rows in scheduled_jobs, created in the same transaction as the appointment. Every minute
 the scheduler sends a "tick"; the worker then claims due jobs with FOR UPDATE SKIP LOCKED, so two
@@ -7,7 +7,7 @@ workers never run the same job.
 
 import logging
 import uuid
-from datetime import datetime, timedelta
+from datetime import datetime, time, timedelta
 from typing import Any
 
 from sqlalchemy import select, update
@@ -18,6 +18,7 @@ from mmpms import audit, timeutil
 from mmpms.audit import SYSTEM
 from mmpms.config import get_settings
 from mmpms.db import session_scope
+from mmpms.errors import NotFound
 from mmpms.models import Appointment, Call, CallTask, ContactPoint, Message, MessageTemplate, Patient, ScheduledJob
 from mmpms.providers import ProviderError, get_sms, get_whatsapp
 from mmpms.services import consent
@@ -53,6 +54,17 @@ def plan_for_appointment(session: Session, appointment: Appointment) -> None:
             continue
         _add_job(session, "send_reminder", run_at, appointment_id=appointment.id,
                  payload={"offset_hours": hours}, dedupe_key=f"reminder:{appointment.id}:{hours}:{stamp}")
+
+
+def plan_follow_up(session: Session, appointment: Appointment) -> None:
+    """After a visit: one follow-up message some days later, at 11:00, if follow-ups are on."""
+    days = get_settings().follow_up_after_days
+    if not days:
+        return
+    visit_day = timeutil.to_local(appointment.attended_at or timeutil.now()).date()
+    run_at = timeutil.next_window_start(timeutil.local_datetime(visit_day + timedelta(days=days), time(11, 0)))
+    _add_job(session, "post_visit_follow_up", run_at, appointment_id=appointment.id,
+             dedupe_key=f"followup:{appointment.id}")
 
 
 def cancel_pending(session: Session, appointment_id: uuid.UUID, reason: str,
@@ -258,6 +270,37 @@ def _run_fallback(session: Session, job: ScheduledJob) -> None:
     job.status, job.result = "done", _sms(session, appointment, contact, patient, template.key)
 
 
+def _run_follow_up(session: Session, job: ScheduledJob) -> None:
+    """Consent is checked now, not when the visit was marked: a withdrawal stops it."""
+    from mmpms.services.notifications import deliver  # imported here: notifications depends on booking
+
+    appointment = session.get(Appointment, job.appointment_id)
+    if appointment is None or appointment.status != "completed":
+        job.status, job.result = "skipped", "the visit is not marked attended"
+        return
+    if not timeutil.in_send_window(timeutil.now()):
+        job.run_at, job.result = timeutil.next_window_start(timeutil.now()), "waiting for sending hours"
+        return
+    contact = session.get(ContactPoint, appointment.contact_point_id)
+    patient = session.get(Patient, appointment.patient_id)
+    assert contact is not None and patient is not None
+    for channel in ("whatsapp", "sms"):
+        if not consent.has_consent(session, contact.id, channel, "follow_up_care"):
+            continue
+        try:
+            template = find_template(session, "post_visit_followup", channel, patient.preferred_language)
+        except NotFound:
+            continue
+        rendered = render(template, appointment_values(session, appointment, template.language))
+        message = deliver(session, template, rendered, contact, patient_id=patient.id, appointment_id=appointment.id)
+        audit.record(session, SYSTEM, "message.sent", entity_type="message", entity_id=message.id,
+                     patient_id=patient.id, details={"channel": channel, "template": template.key,
+                                                     "status": message.status})
+        job.status, job.result = "done", f"{channel} {message.status}"
+        return
+    job.status, job.result = "skipped", "no follow-up consent"
+
+
 def handle_job(session: Session, job: ScheduledJob) -> None:
     if job.kind in ("booking_confirmation", "send_reminder"):
         _run_appointment_message(session, job)
@@ -265,6 +308,8 @@ def handle_job(session: Session, job: ScheduledJob) -> None:
         _run_fallback(session, job)
     elif job.kind == "voice_reminder":
         _run_voice_retry(session, job)
+    elif job.kind == "post_visit_follow_up":
+        _run_follow_up(session, job)
     elif job.kind == "fetch_recording":
         from mmpms.services.calls import fetch_recording  # imported here: calls depends on this module
 

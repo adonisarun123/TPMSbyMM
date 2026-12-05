@@ -5,7 +5,7 @@ from datetime import date, datetime, time
 from typing import Any
 
 from sqlalchemy import BigInteger, Boolean, Date, FetchedValue, ForeignKey, Integer, SmallInteger, Text, Time, func
-from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from mmpms import timeutil
@@ -179,7 +179,41 @@ class MessageTemplate(Base):
     body: Mapped[str] = mapped_column(Text)
     variables: Mapped[list[dict[str, Any]]] = mapped_column(JSONB)
     buttons: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
-    is_active: Mapped[bool] = mapped_column(Boolean, default=True)
+    version: Mapped[int] = mapped_column(SmallInteger, default=1)
+    # draft -> in_review -> approved (waiting for Meta / DLT) -> active -> retired; or discarded
+    status: Mapped[str] = mapped_column(Text, default="draft")
+    purpose: Mapped[str] = mapped_column(Text)  # the consent purpose a patient must have given
+    category: Mapped[str] = mapped_column(Text, default="utility")
+    send_roles: Mapped[list[str]] = mapped_column(ARRAY(Text), default=list)  # who may send it by hand
+    description: Mapped[str | None] = mapped_column(Text)
+    drafted_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
+    submitted_at: Mapped[datetime | None]
+    reviewed_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
+    reviewed_at: Mapped[datetime | None]
+    review_note: Mapped[str | None] = mapped_column(Text)
+    activated_at: Mapped[datetime | None]
+    retired_at: Mapped[datetime | None]
+    created_at: Mapped[datetime] = _created()
+    updated_at: Mapped[datetime] = _updated()
+
+
+class MessageBatch(Base):
+    """One "doctor is running late" notice to everyone waiting in a doctor's session."""
+
+    __tablename__ = "message_batches"
+    id: Mapped[uuid.UUID] = _uuid_pk()
+    kind: Mapped[str] = mapped_column(Text)
+    doctor_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("doctors.id"))
+    session_day: Mapped[date] = mapped_column(Date)
+    session_start: Mapped[time] = mapped_column(Time)
+    session_end: Mapped[time] = mapped_column(Time)
+    delay_minutes: Mapped[int] = mapped_column(SmallInteger)
+    sent_by_staff_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("staff_users.id"))
+    recipients: Mapped[int] = mapped_column(SmallInteger)
+    sent: Mapped[int] = mapped_column(SmallInteger)
+    not_reached: Mapped[int] = mapped_column(SmallInteger)
+    failed: Mapped[int] = mapped_column(SmallInteger)
+    created_at: Mapped[datetime] = _created()
 
 
 class Message(Base):
@@ -203,6 +237,8 @@ class Message(Base):
     handled_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))
     handled_at: Mapped[datetime | None]
     error_code: Mapped[str | None] = mapped_column(Text)
+    sent_by_staff_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("staff_users.id"))  # sent by hand
+    batch_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("message_batches.id"))
     created_at: Mapped[datetime] = _created()
     updated_at: Mapped[datetime] = _updated()
 

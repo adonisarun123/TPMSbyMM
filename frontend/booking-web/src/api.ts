@@ -75,10 +75,11 @@ export const api = {
   cancel: (token: string, id: string) =>
     call<Appointment>(`/public/appointments/${id}/cancel`, { method: "POST" }, token),
   consents: (token: string) => call<ConsentState[]>("/public/consents", {}, token),
-  changeConsent: (token: string, channel: string, action: "granted" | "withdrawn") =>
+  changeConsent: (token: string, channel: string, action: "granted" | "withdrawn",
+    purpose: "appointment_reminders" | "follow_up_care" = "appointment_reminders") =>
     call<ConsentState[]>(
       "/public/consents",
-      { method: "POST", body: JSON.stringify({ channel, purpose: "appointment_reminders", action }) },
+      { method: "POST", body: JSON.stringify({ channel, purpose, action }) },
       token,
     ),
   dataRequests: (token: string) => call<DataRequest[]>("/public/data-requests", {}, token),

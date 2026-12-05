@@ -4,7 +4,7 @@ import {
 } from "./api";
 import { formatDay, formatTime, Lang, strings, Strings } from "./i18n";
 
-const NOTICE_VERSION = "2026-12-v1";
+const NOTICE_VERSION = "2026-12-v2"; // v2 adds follow-up messages after a visit
 type View = "book" | "manage";
 type Step = "department" | "doctor" | "time" | "phone" | "details" | "done";
 const STEPS: Step[] = ["department", "doctor", "time", "phone", "details"];
@@ -271,7 +271,7 @@ function PhoneCheck({ t, lang, purpose, onVerified }: {
 type DetailsBody = {
   patient: { full_name: string; date_of_birth: string; sex: string; preferred_language: Lang };
   booking_for: "self" | "child" | "family";
-  consent: { whatsapp: boolean; sms: boolean; voice: boolean };
+  consent: { whatsapp: boolean; sms: boolean; voice: boolean; follow_up: boolean };
 };
 
 function Details({ t, lang, busy, summary, onBack, onSubmit }: {
@@ -285,6 +285,7 @@ function Details({ t, lang, busy, summary, onBack, onSubmit }: {
   const [whatsapp, setWhatsapp] = useState(false);
   const [sms, setSms] = useState(false);
   const [voice, setVoice] = useState(false);
+  const [followUp, setFollowUp] = useState(false);
   const today = useMemo(() => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" }), []);
 
   return (
@@ -296,7 +297,7 @@ function Details({ t, lang, busy, summary, onBack, onSubmit }: {
         onSubmit({
           patient: { full_name: name, date_of_birth: dob, sex, preferred_language: language },
           booking_for: bookingFor,
-          consent: { whatsapp, sms, voice },
+          consent: { whatsapp, sms, voice, follow_up: followUp && (whatsapp || sms) },
         });
       }}>
         <fieldset className="segmented">
@@ -341,6 +342,15 @@ function Details({ t, lang, busy, summary, onBack, onSubmit }: {
           <label className="check"><input type="checkbox" checked={voice} onChange={(e) => setVoice(e.target.checked)} />{t.consentVoice}</label>
           {bookingFor === "child" && (whatsapp || sms || voice) && <p className="note">{t.guardianNote}</p>}
         </fieldset>
+        <fieldset className="consent">
+          <legend>{t.followUpTitle}</legend>
+          <p className="muted">{t.followUpHelp}</p>
+          <label className="check">
+            <input type="checkbox" checked={followUp && (whatsapp || sms)} disabled={!whatsapp && !sms}
+              onChange={(e) => setFollowUp(e.target.checked)} />{t.consentFollowUp}
+          </label>
+          {!whatsapp && !sms && <p className="muted">{t.followUpNeedsChannel}</p>}
+        </fieldset>
         <p className="notice">{t.notice}</p>
 
         <div className="actions">
@@ -373,8 +383,8 @@ function Manage({ t, lang }: { t: Strings; lang: Lang }) {
     return <PhoneCheck t={t} lang={lang} purpose="manage" onVerified={(tok) => { setToken(tok); load(tok); }} />;
   }
 
-  const isOn = (channel: string) =>
-    consents.some((c) => c.channel === channel && c.purpose === "appointment_reminders" && c.action === "granted");
+  const isOn = (channel: string, purpose = "appointment_reminders") =>
+    consents.some((c) => c.channel === channel && c.purpose === purpose && c.action === "granted");
 
   return (
     <section>
@@ -417,6 +427,22 @@ function Manage({ t, lang }: { t: Strings; lang: Lang }) {
               try { setConsents(await api.changeConsent(token, channel, isOn(channel) ? "withdrawn" : "granted")); }
               catch (e) { setError(message(e)); }
             }}>{isOn(channel) ? t.turnOff : t.turnOn}</button>
+          </li>
+        ))}
+      </ul>
+      <h2>{t.followUpTitle}</h2>
+      <ul className="list">
+        {(["whatsapp", "sms"] as const).map((channel) => (
+          <li key={channel}>
+            <div>
+              <strong>{channel === "whatsapp" ? t.followUpWhatsApp : t.followUpSms}</strong>
+              <span className="muted">{isOn(channel, "follow_up_care") ? t.on : t.off}</span>
+            </div>
+            <button className="secondary" onClick={async () => {
+              const action = isOn(channel, "follow_up_care") ? "withdrawn" : "granted";
+              try { setConsents(await api.changeConsent(token, channel, action, "follow_up_care")); }
+              catch (e) { setError(message(e)); }
+            }}>{isOn(channel, "follow_up_care") ? t.turnOff : t.turnOn}</button>
           </li>
         ))}
       </ul>

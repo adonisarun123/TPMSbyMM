@@ -88,6 +88,9 @@ class Settings(BaseSettings):
     send_window_end: time = time(20, 0)
     sms_fallback_minutes: int = 15
     reminder_offsets_hours: Annotated[list[int], NoDecode] = Field(default_factory=lambda: [24, 2])
+    # Days after a visit to send the follow-up message (only to phones that agreed to follow-ups); 0 = off.
+    follow_up_after_days: int = Field(default=3, ge=0, le=30)
+    delay_notice_gap_minutes: int = 20  # one "doctor is running late" notice per session within this
 
     # Patient OTP
     otp_ttl_minutes: int = 10

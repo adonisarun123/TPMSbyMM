@@ -110,6 +110,44 @@ export type DataRequestRow = {
   resolution: string | null; resolved_at: string | null;
 };
 
+export type TemplateStatus = "draft" | "in_review" | "approved" | "active" | "retired" | "discarded";
+export type TemplateVersion = {
+  id: string; key: string; channel: "whatsapp" | "sms"; language: "en" | "hi"; version: number; status: TemplateStatus;
+  description: string | null; body: string; provider_text: string;
+  variables: { name: string; type: string; max_len: number }[]; buttons: string[]; purpose: string; category: string;
+  send_roles: Role[]; is_system: boolean; provider_template_id: string | null; drafted_by: string | null;
+  submitted_at: string | null; reviewed_by: string | null; reviewed_at: string | null; review_note: string | null;
+  activated_at: string | null; retired_at: string | null; created_at: string;
+};
+export type TemplateCatalogue = {
+  variables: { name: string; type: string; max_len: number; description: string }[];
+  contexts: Record<string, string[]>;
+  system_templates: Record<string, { context: string; purpose: string }>;
+  not_sent_by_hand: string[]; send_roles: Role[]; max_body: Record<string, number>;
+};
+export type TemplateDraft = {
+  key?: string; channel?: string; language?: string; body: string; purpose?: string | null; send_roles: Role[];
+  description?: string | null;
+};
+export type SendOptions = {
+  language: string;
+  contacts: { contact_point_id: string; phone_masked: string; relation: string; consented: Record<string, string[]> }[];
+  templates: { key: string; description: string | null; purpose: string; channels: string[]; needs_appointment: boolean }[];
+  appointments: { id: string; starts_at: string; status: string; doctor_name: string; department_name: string }[];
+};
+export type SendRequest = {
+  patient_id: string; contact_point_id: string; template_key: string; channels: string[]; appointment_id?: string | null;
+};
+export type DelayDoctor = {
+  doctor_id: string; doctor_name: string; department_name: string;
+  sessions: {
+    start: string; end: string; waiting: number; reachable: number;
+    last_notice: { at: string; delay_minutes: number; sent: number } | null;
+  }[];
+};
+export type DelaySent = {
+  recipients: number; sent: number; failed: number; not_reached: number; not_reached_times: string[]; failed_times: string[];
+};
 export const api = {
   devStaff: () => call<StaffMember[]>("/dev/staff"),
   devLogin: (staffId: string) => post<{ access_token: string }>("/dev/login", { staff_id: staffId }),
@@ -174,6 +212,23 @@ export const api = {
   schedule: (doctorId: string) => call<ScheduleBlock[]>(`/api/admin/doctors/${doctorId}/schedule`),
   saveSchedule: (doctorId: string, blocks: ScheduleBlock[]) =>
     call<ScheduleBlock[]>(`/api/admin/doctors/${doctorId}/schedule`, { method: "PUT", body: JSON.stringify(blocks) }),
+  templates: () => call<TemplateVersion[]>("/api/message-templates"),
+  templateCatalogue: () => call<TemplateCatalogue>("/api/message-templates/catalogue"),
+  draftTemplate: (body: TemplateDraft) => post<TemplateVersion>("/api/message-templates", body),
+  editTemplate: (id: string, body: TemplateDraft) =>
+    call<TemplateVersion>(`/api/message-templates/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  templateAction: (id: string, action: "submit" | "discard" | "retire") =>
+    post<TemplateVersion>(`/api/message-templates/${id}/${action}`),
+  reviewTemplate: (id: string, body: { approve: boolean; note?: string; checked_for_health_information?: boolean }) =>
+    post<TemplateVersion>(`/api/message-templates/${id}/review`, body),
+  activateTemplate: (id: string, providerTemplateId: string) =>
+    post<TemplateVersion>(`/api/message-templates/${id}/activate`, { provider_template_id: providerTemplateId }),
+  sendOptions: (patientId: string) => call<SendOptions>(`/api/notifications/options?patient_id=${patientId}`),
+  previewMessage: (body: SendRequest) => post<{ channel: string; language: string; text: string }[]>("/api/notifications/preview", body),
+  sendMessage: (body: SendRequest) => post<{ channel: string; status: string; error_code: string | null }[]>("/api/notifications/send", body),
+  delayOverview: () => call<DelayDoctor[]>("/api/notifications/delay"),
+  sendDelay: (doctorId: string, sessionStart: string, delayMinutes: number) =>
+    post<DelaySent>("/api/notifications/bulk-delay", { doctor_id: doctorId, session_start: sessionStart, delay_minutes: delayMinutes }),
 };
 
 export const API_BASE = BASE;

@@ -109,6 +109,9 @@ def test_desk_logs_a_correction_and_fixes_the_name(client):
         assert entry.details == {"fields": ["full_name"], "reason": reference}
     assert client.patch(f"/api/patients/{patient['id']}", headers=desk,
                         json={"full_name": "Ravi Kumar", "reason": reference}).status_code == 400  # no change
+    timeline = client.get(f"/api/patients/{patient['id']}/timeline", headers=desk)
+    assert timeline.status_code == 200
+    assert any(item["kind"] == "data_request" and reference in item["summary"] for item in timeline.json())
 
 
 def test_correcting_a_restricted_record_needs_break_glass(client):
