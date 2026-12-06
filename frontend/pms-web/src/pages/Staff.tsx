@@ -122,7 +122,7 @@ function StaffForm({ member, departments, onClose, onSaved }: {
           </label>
         )}
         {member && takesCalls && (
-          <label>Exotel agent ID<input value={form.telephony_agent_id} onChange={set("telephony_agent_id")} /></label>
+          <label>Exotel user ID<input value={form.telephony_agent_id} onChange={set("telephony_agent_id")} /></label>
         )}
         <div className="row-actions">
           <button className="primary">Save</button>

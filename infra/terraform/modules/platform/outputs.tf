@@ -32,7 +32,7 @@ output "providers_secret_arn" {
 }
 
 output "telephony_webhook_base" {
-  description = "Give Exotel these URLs (plus /incoming, /answered, /completed and ?token=<telephony token in the app secret>)."
+  description = "Give Exotel these URLs (plus /incoming, /agent, /completed and ?token=<telephony token in the app secret>)."
   value       = "https://${var.domain.api}/webhooks/telephony"
 }
 

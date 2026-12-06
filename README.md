@@ -101,7 +101,7 @@ cd frontend\pms-web; npm install; npm run dev
   available, then
   `POST /webhooks/telephony/incoming?token=dev-telephony-webhook-token` with
   `{"events": [{"id": "e1", "kind": "incoming", "call_id": "c1", "from": "+919876543210"}]}` and the same to
-  `/answered` with `"agent_phone": "+919800000002"`. The screen pop appears in the PMS.
+  `/agent` with `"kind": "answered", "agent_phone": "+919800000002"`. The screen pop appears in the PMS.
 
 ## Tests
 
@@ -159,12 +159,14 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.p
    In short, for Exotel: in `app_settings` set `MMPMS_TELEPHONY_PROVIDER=exotel`, `MMPMS_EXOTEL_SID`,
    `MMPMS_EXOTEL_CALLER_ID` (the ExoPhone) and `MMPMS_RECORDING_URL_PREFIXES` (where Exotel serves
    recordings). In the Exotel flow, add Passthru applets calling
-   `https://<api host>/webhooks/telephony/incoming`, `/answered` and `/completed`, each with
-   `?token=<MMPMS_TELEPHONY_WEBHOOK_TOKEN from the app secret>`. Route key 9 straight to the
+   `https://<api host>/webhooks/telephony/incoming` (before the menu) and `/completed` (after the
+   Connect applet), and put `/agent` in the Connect applet's popup URL, each with
+   `?token=<MMPMS_TELEPHONY_WEBHOOK_TOKEN from the app secret>`; ask Exotel to enable Answered
+   and Terminal popup events. Route key 9 straight to the
    emergency department inside Exotel, and make both Passthru branches continue the call, so
    nothing depends on our servers. Set Exotel's recording retention to the minimum. Once Exotel
    confirms its IP ranges, set `telephony_webhook_cidrs` so the WAF only accepts its requests.
-8. Give each agent a `phone` and `telephony_agent_id` on their `staff_users` row, and doctors in
+8. Give each agent a `phone` and their Exotel user ID (PMS Staff → Edit), and doctors in
    sensitive departments their `department_id`.
 
 Before production holds real data: run a failover drill and a point-in-time restore in staging,

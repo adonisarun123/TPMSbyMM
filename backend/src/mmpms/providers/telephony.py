@@ -5,6 +5,7 @@ The platform only sees normalised CallEvents:
   answered      an agent picked up; drives the screen pop
   completed     the call ended; may carry a recording URL
   agent_missed  a call was offered to an agent who didn't answer
+  agent_ended   the provider's call to one agent ended, answered or not (Exotel's popup "Terminal")
   keypress      the patient pressed a key in a reminder call (step says which menu)
 
 The emergency option (key 9) is configured inside the Exotel flow and never depends on this code.
@@ -12,10 +13,12 @@ The emergency option (key 9) is configured inside the Exotel flow and never depe
 
 import hmac
 import logging
+import re
 import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, Protocol
+from urllib.parse import quote
 
 import httpx
 
@@ -25,7 +28,7 @@ log = logging.getLogger(__name__)
 @dataclass(frozen=True)
 class CallEvent:
     event_key: str
-    kind: str  # incoming | answered | completed | agent_missed
+    kind: str  # incoming | answered | completed | agent_missed | agent_ended | keypress
     provider_call_id: str
     direction: str | None = None
     from_phone: str | None = None
@@ -49,7 +52,7 @@ class TelephonyProvider(Protocol):
 
     def start_reminder_call(self, patient_phone: str, status_callback_url: str) -> str: ...
 
-    def set_agent_available(self, agent_id: str, available: bool) -> None: ...
+    def set_agent_available(self, agent_id: str, available: bool, phone: str | None = None) -> None: ...
 
     def download_recording(self, url: str, max_bytes: int) -> bytes: ...
 
@@ -93,7 +96,7 @@ class MockTelephony:
         log.info("MOCK reminder call to %s", patient_phone[-4:])
         return call_id
 
-    def set_agent_available(self, agent_id: str, available: bool) -> None:
+    def set_agent_available(self, agent_id: str, available: bool, phone: str | None = None) -> None:
         self.availability[agent_id] = available
         log.info("MOCK agent %s is now %s", agent_id, "available" if available else "unavailable")
 
@@ -121,27 +124,42 @@ class MockTelephony:
 # ------------------------------------------------------------------ Exotel
 EXOTEL_STATUS = {"completed": "completed", "no-answer": "no_answer", "busy": "busy", "failed": "failed",
                  "canceled": "cancelled", "cancelled": "cancelled"}
+# The Connect applet's popup URL reports each agent leg; only these two events matter to us.
+EXOTEL_AGENT_EVENTS = {"answered": "answered", "terminal": "agent_ended"}
+_DIGITS = re.compile(r"\D")
+
+
+def _digits(phone: str | None) -> str:
+    return _DIGITS.sub("", phone or "")
 
 
 class ExotelTelephony:
     """Exotel adapter.
 
-    Inbound calls: the Exotel flow calls our Passthru URLs, one per stage:
-        /webhooks/telephony/incoming   first applet, before the IVR menu
-        /webhooks/telephony/answered   after the Connect applet, when an agent picks up
-        /webhooks/telephony/completed  at the end of the flow (carries RecordingUrl)
-    Click-to-call uses the Calls/connect API with a status callback to /webhooks/telephony/completed.
+    Inbound calls: the Exotel flow calls our URLs:
+        /webhooks/telephony/incoming   Passthru, first applet, before the IVR menu
+        /webhooks/telephony/agent      the Connect applet's popup URL: Exotel reports each agent leg
+                                       (EventType Dial, Ringing, Answered, Terminal); Answered drives the
+                                       screen pop. Exotel enables Answered events per account on request.
+        /webhooks/telephony/completed  Passthru right after the Connect applet (carries RecordingUrl)
+    Click-to-call and reminder calls use the Calls/connect API, with a JSON status callback to
+    /webhooks/telephony/completed (Exotel's default, multipart, isn't read).
     Each URL carries ?token=<MMPMS_TELEPHONY_WEBHOOK_TOKEN>, because Exotel doesn't sign requests;
     also restrict the webhook path to Exotel's IP ranges in the WAF.
 
-    Check the parameter names below against Exotel's current documentation during integration.
+    Agent availability goes to Exotel's Users API (v2): each agent's telephony_agent_id is their
+    Exotel user ID, and their phone device is switched on or off.
+
+    Parameter names follow Exotel's documentation (Passthru, popup, StatusCallback, Users API);
+    confirm them with a test call through each path before go-live.
     """
 
     name = "exotel"
 
     def __init__(self, sid: str, api_key: str, api_token: str, subdomain: str, caller_id: str,
-                 webhook_token: str, reminder_flow_url: str = "") -> None:
+                 webhook_token: str, reminder_flow_url: str = "", users_host: str = "ccm-api.in.exotel.com") -> None:
         self._base = f"https://{subdomain}/v1/Accounts/{sid}"
+        self._users = f"https://{users_host}/v2/accounts/{sid}/users"
         self._reminder_flow_url = reminder_flow_url
         self._auth = (api_key, api_token)
         self._caller_id = caller_id
@@ -153,6 +171,7 @@ class ExotelTelephony:
         response = self._http.post(f"{self._base}/Calls/connect.json", auth=self._auth, data={
             "From": agent_phone, "To": patient_phone, "CallerId": self._caller_id, "Record": "true",
             "StatusCallback": status_callback_url, "StatusCallbackEvents[0]": "terminal",
+            "StatusCallbackContentType": "application/json",
         })
         if response.status_code >= 400:
             raise TelephonyError(f"Exotel refused the call ({response.status_code})")
@@ -166,15 +185,63 @@ class ExotelTelephony:
         response = self._http.post(f"{self._base}/Calls/connect.json", auth=self._auth, data={
             "From": patient_phone, "CallerId": self._caller_id, "Url": self._reminder_flow_url, "Record": "false",
             "StatusCallback": status_callback_url, "StatusCallbackEvents[0]": "terminal",
+            "StatusCallbackContentType": "application/json",
         })
         if response.status_code >= 400:
             raise TelephonyError(f"Exotel refused the reminder call ({response.status_code})")
         return str(response.json()["Call"]["Sid"])
 
-    def set_agent_available(self, agent_id: str, available: bool) -> None:
-        # Wire this to Exotel's user availability API once the account is set up. Until then agents
-        # are switched on and off in the Exotel dashboard, and presence here is informational.
-        log.warning("Exotel agent availability not wired yet: agent %s -> %s", agent_id, available)
+    def set_agent_available(self, agent_id: str, available: bool, phone: str | None = None) -> None:
+        """Switches the agent's phone on or off in Exotel, so its Connect applet only dials agents who
+        are available. Exotel lets one device per user be on: switching on turns their other phones
+        off. Only phone-number devices can be switched through the API, not SIP softphones.
+        """
+        user_url = f"{self._users}/{quote(agent_id, safe='')}"
+        response = self._http.get(user_url, params={"fields": "devices"}, auth=self._auth)
+        devices = [d for d in self._user_data(response, agent_id).get("devices") or [] if d.get("type") == "tel"]
+        changes: list[tuple[dict[str, Any], bool]] = []
+        if available:
+            target = self._device_for(agent_id, devices, phone)
+            changes += [(d, False) for d in devices if d.get("available") and d.get("id") != target.get("id")]
+            if not target.get("available"):
+                changes.append((target, True))
+        else:
+            changes += [(d, False) for d in devices if d.get("available")]
+        for device, on in changes:
+            response = self._http.put(f"{user_url}/devices/{quote(str(device.get('id')), safe='')}",
+                                      json={"available": on}, auth=self._auth)
+            self._user_data(response, agent_id)
+        log.info("Exotel agent %s is now %s", agent_id, "available" if available else "unavailable")
+
+    @staticmethod
+    def _user_data(response: httpx.Response, agent_id: str) -> dict[str, Any]:
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        body = payload.get("response") if isinstance(payload, dict) else None
+        if isinstance(body, list):  # the list endpoints wrap each record
+            body = body[0] if body else None
+        if response.status_code >= 400 or not isinstance(body, dict):
+            error = (body or {}).get("error_data") if isinstance(body, dict) else None
+            code = (error or {}).get("code") if isinstance(error, dict) else None
+            raise TelephonyError(f"Exotel refused the change for agent {agent_id} "
+                                 f"({response.status_code}{f', code {code}' if code else ''})")
+        return body.get("data") or {}
+
+    @staticmethod
+    def _device_for(agent_id: str, devices: list[dict[str, Any]], phone: str | None) -> dict[str, Any]:
+        """The device to switch on: the one with the agent's phone number in the PMS, or their only one."""
+        if phone:
+            matches = [d for d in devices if _digits(d.get("contact_uri")) == _digits(phone)]
+        else:
+            matches = devices if len(devices) == 1 else []
+        if not matches:
+            raise TelephonyError(f"Exotel user {agent_id} has no phone device matching the PMS; "
+                                 "check their number in Staff and in Exotel")
+        if not matches[0].get("verified", True):
+            raise TelephonyError(f"Exotel user {agent_id}'s phone isn't verified in Exotel yet")
+        return matches[0]
 
     def download_recording(self, url: str, max_bytes: int) -> bytes:
         with self._http.stream("GET", url, auth=self._auth) as response:
@@ -198,10 +265,19 @@ class ExotelTelephony:
 
     def parse(self, stage: str, params: Mapping[str, Any]) -> list[CallEvent]:
         sid = str(params.get("CallSid") or "")
-        if not sid or stage not in ("incoming", "answered", "completed", "agent_missed", "keypress"):
+        if not sid or stage not in ("incoming", "answered", "completed", "agent_missed", "keypress", "agent"):
             return []
+        if stage == "agent":
+            kind = EXOTEL_AGENT_EVENTS.get(str(params.get("EventType") or "").lower())
+            if kind is None:  # Dial and Ringing change nothing here
+                return []
+            agent = str(params.get("DialWhomNumber") or "")
+            return [CallEvent(event_key=f"agent:{sid}:{kind}:{agent}", kind=kind, provider_call_id=sid,
+                              from_phone=params.get("From") or params.get("CallFrom"), agent_phone=agent or None)]
         raw_status = str(params.get("Status") or params.get("DialCallStatus") or "completed").lower()
-        duration = params.get("DialCallDuration") or params.get("ConversationDuration")
+        duration = params.get("DialCallDuration")
+        if duration is None or duration == "":
+            duration = params.get("ConversationDuration")  # the status callback's name for it
         return [CallEvent(
             event_key=f"{stage}:{sid}:{params.get('step') or ''}:{params.get('digits') or ''}",
             kind=stage,
@@ -211,7 +287,7 @@ class ExotelTelephony:
             to_phone=params.get("CallTo") or params.get("To"),
             agent_phone=params.get("DialWhomNumber"),
             status=EXOTEL_STATUS.get(raw_status, "completed") if stage == "completed" else None,
-            duration_seconds=int(duration) if str(duration or "").isdigit() else None,
+            duration_seconds=int(duration) if str(duration if duration is not None else "").isdigit() else None,
             recording_url=params.get("RecordingUrl") or None,
             ivr_choice=(str(params.get("digits") or "").strip('"') or None),
             step=str(params.get("step")) if params.get("step") else None,

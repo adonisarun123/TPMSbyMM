@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     exotel_api_key: str = ""
     exotel_api_token: str = ""
     exotel_subdomain: str = "api.in.exotel.com"  # Mumbai cluster
+    exotel_users_host: str = "ccm-api.in.exotel.com"  # Users API (agent availability), Mumbai cluster
     exotel_caller_id: str = ""  # the hospital's ExoPhone
     exotel_reminder_flow_url: str = ""  # the Exotel flow that plays reminder calls
     voice_retry_minutes: int = 30  # one retry if a reminder call isn't answered

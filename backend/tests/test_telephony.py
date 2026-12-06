@@ -154,6 +154,151 @@ def test_exotel_passthru_parameters_are_understood():
     assert event.recording_url is None
 
 
+def _exotel():
+    from mmpms.providers.telephony import ExotelTelephony
+
+    return ExotelTelephony("sid", "key", "token", "api.in.exotel.com", "+911234567890", TOKEN,
+                           "https://my.exotel.com/flow/1")
+
+
+def _fake_users_api(devices, refuse=None):
+    """Exotel's Users API: GET a user with their devices, PUT one device on or off."""
+    import httpx
+
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        assert request.url.host == "ccm-api.in.exotel.com" and request.headers["authorization"].startswith("Basic ")
+        if request.method == "GET":
+            assert request.url.path == "/v2/accounts/sid/users/u1" and request.url.params["fields"] == "devices"
+            return httpx.Response(200, json={"request_id": "r", "method": "GET", "http_code": 200, "response": {
+                "code": 200, "status": "success", "data": {"id": "u1", "devices": devices}}})
+        device_id = int(request.url.path.rsplit("/", 1)[1])
+        if refuse:
+            return httpx.Response(403, json={"http_code": 403, "response": {
+                "code": 403, "status": "failure", "error_data": {"code": refuse, "description": "Device is ON"}}})
+        device = next(d for d in devices if d["id"] == device_id)
+        device["available"] = json.loads(request.content)["available"]
+        return httpx.Response(200, json={"http_code": 200, "response": {"code": 200, "status": "success",
+                                                                       "data": device}})
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), seen
+
+
+def test_exotel_switches_the_agents_phone_on_and_their_other_phones_off():
+    devices = [
+        {"id": 11, "contact_uri": "+919800000001", "type": "tel", "available": True, "verified": True},
+        {"id": 12, "contact_uri": "+919800000002", "type": "tel", "available": False, "verified": True},
+        {"id": 13, "contact_uri": "sip:aarti", "type": "sip", "available": True, "verified": True},
+    ]
+    exotel = _exotel()
+    exotel._http, seen = _fake_users_api(devices)
+    exotel.set_agent_available("u1", True, AGENT_PHONE)
+    puts = [(r.url.path.rsplit("/", 1)[1], json.loads(r.content)) for r in seen if r.method == "PUT"]
+    assert puts == [("11", {"available": False}), ("12", {"available": True})]  # one phone on at a time
+
+    seen.clear()
+    exotel.set_agent_available("u1", True, AGENT_PHONE)  # already on: nothing to change
+    assert [r.method for r in seen] == ["GET"]
+
+    exotel.set_agent_available("u1", False, AGENT_PHONE)
+    assert [d["available"] for d in devices] == [False, False, True]  # a SIP softphone can't be switched
+
+
+def test_exotel_refusals_and_unknown_phones_are_errors_not_guesses():
+    from mmpms.providers.telephony import TelephonyError
+
+    devices = [{"id": 11, "contact_uri": "+919800000001", "type": "tel", "available": False, "verified": True},
+               {"id": 12, "contact_uri": "+919800000002", "type": "tel", "available": False, "verified": False}]
+    exotel = _exotel()
+    exotel._http, _ = _fake_users_api(devices)
+    with pytest.raises(TelephonyError, match="no phone device matching"):
+        exotel.set_agent_available("u1", True, "+919811122233")
+    with pytest.raises(TelephonyError, match="no phone device matching"):
+        exotel.set_agent_available("u1", True)  # two phones and no number in the PMS: which one?
+    with pytest.raises(TelephonyError, match="isn't verified"):
+        exotel.set_agent_available("u1", True, AGENT_PHONE)
+    exotel._http, _ = _fake_users_api(devices, refuse=10810)
+    with pytest.raises(TelephonyError, match="403, code 10810"):
+        exotel.set_agent_available("u1", True, "+919800000001")
+
+
+def test_exotel_calls_ask_for_json_status_callbacks():
+    import httpx
+
+    placed = []
+
+    def handler(request):
+        placed.append(dict(httpx.QueryParams(request.content.decode())))
+        return httpx.Response(200, json={"Call": {"Sid": f"sid{len(placed)}"}})
+
+    exotel = _exotel()
+    exotel._http = httpx.Client(transport=httpx.MockTransport(handler))
+    assert exotel.connect_call(AGENT_PHONE, PATIENT_PHONE, "https://api/cb") == "sid1"
+    assert exotel.start_reminder_call(PATIENT_PHONE, "https://api/cb") == "sid2"
+    # Exotel's default is multipart, which the webhook doesn't read.
+    assert [p["StatusCallbackContentType"] for p in placed] == ["application/json"] * 2
+
+
+def test_exotel_status_callbacks_and_popup_events_are_understood():
+    exotel = _exotel()
+    [done] = exotel.parse("completed", {"CallSid": "abc", "EventType": "terminal", "Status": "busy",
+                                        "ConversationDuration": 0, "Legs": [{"Status": "busy"}]})
+    assert (done.status, done.duration_seconds) == ("busy", 0)
+
+    popup = {"CallSid": "abc", "From": "09876543210", "DialWhomNumber": "09800000002"}
+    assert exotel.parse("agent", {**popup, "EventType": "Dial", "Status": "busy"}) == []
+    assert exotel.parse("agent", {**popup, "EventType": "Ringing", "Status": "busy"}) == []
+    [answered] = exotel.parse("agent", {**popup, "EventType": "Answered", "Status": "busy"})
+    [ended] = exotel.parse("agent", {**popup, "EventType": "Terminal", "Status": "free"})
+    assert (answered.kind, answered.agent_phone, answered.from_phone) == ("answered", "09800000002", "09876543210")
+    assert ended.kind == "agent_ended" and ended.event_key != answered.event_key
+
+
+def test_multipart_status_callbacks_are_refused_loudly(client, caplog):
+    response = client.post("/webhooks/telephony/completed", params={"token": TOKEN},
+                           files={"CallSid": (None, "abc"), "Status": (None, "completed")})
+    assert response.status_code == 415
+    assert any("multipart" in r.getMessage() for r in caplog.records)
+
+
+def test_agent_legs_that_end_tell_missed_from_finished_and_from_a_colleague_answering(client):
+    book_online(client)
+    aarti, arjun = staff_id("agent@mmpms.local"), staff_id("agent2@mmpms.local")
+    for agent in (aarti, arjun):
+        presence.connected(agent)
+        presence.set_status(agent, "available")
+
+    def leg(call_id, n, kind, phone):
+        call_event(client, "agent", id=f"{call_id}-{n}", call_id=call_id, kind=kind, agent_phone=phone)
+
+    call_event(client, "incoming", call_id="c30", **{"from": PATIENT_PHONE, "ivr": "1"})
+    leg("c30", 1, "agent_ended", "+919800000003")  # Arjun's phone rang out with nobody on the call yet
+    assert presence.get_status(arjun) == "away"
+
+    presence.set_status(arjun, "available")
+    call_event(client, "incoming", call_id="c31", **{"from": PATIENT_PHONE, "ivr": "1"})
+    leg("c31", 1, "answered", AGENT_PHONE)
+    leg("c31", 2, "agent_ended", "+919800000003")  # rung alongside Aarti, who answered first
+    assert (presence.get_status(aarti), presence.get_status(arjun)) == ("busy", "available")
+    leg("c31", 3, "agent_ended", AGENT_PHONE)  # Aarti's leg ended: wrap-up, even without the end-of-call hook
+    assert presence.get_status(aarti) == "wrap_up"
+
+
+def test_a_retried_older_availability_message_doesnt_switch_an_agent_back_on(client):
+    from mmpms.worker.handlers import dispatch
+
+    agent = staff_id("agent@mmpms.local")
+    presence.connected(agent)
+    presence.set_status(agent, "available")
+    presence.set_status(agent, "away")
+    drain_queue()
+    assert get_telephony().availability == {"agent-agent": False}  # type: ignore[attr-defined]
+    dispatch({"type": "agent_availability", "staff_id": str(agent), "available": True})  # redelivered late
+    assert get_telephony().availability == {"agent-agent": False}  # type: ignore[attr-defined]
+
+
 # ------------------------------------------------------------------ click-to-call
 def test_click_to_call_rings_the_agent_first_and_hides_the_number(client):
     book_online(client)

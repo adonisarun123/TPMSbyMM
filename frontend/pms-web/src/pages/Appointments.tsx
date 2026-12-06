@@ -151,7 +151,7 @@ function DelayPanel({ onClose }: { onClose: () => void }) {
                 <span>
                   <strong>{d.doctor_name}</strong> <span className="muted">· {d.department_name} · {s.off_schedule ? "outside today's schedule" : `${s.start}–${s.end}`}</span>
                   <span className="sub small-text muted">
-                    {" "}{s.waiting} still to be seen, {s.reachable} can be messaged
+                    {s.waiting} still to be seen, {s.reachable} can be messaged
                     {s.last_notice && ` · last notice ${timeOf(s.last_notice.at)} (${s.last_notice.delay_minutes} min, sent to ${s.last_notice.sent})`}
                   </span>
                 </span>

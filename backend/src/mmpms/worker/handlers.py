@@ -53,11 +53,17 @@ def dispatch(body: dict[str, Any]) -> None:
         if ran or swept or any(agents.get(k) for k in ("offline", "wrapped", "stale_calls", "freed_agents")):
             log.info("tick: %s jobs, %s swept webhook events, presence %s", ran, swept, agents)
     elif kind == "agent_availability":
+        staff_id = uuid.UUID(body["staff_id"])
         with session_scope() as session:
-            staff = session.get(StaffUser, uuid.UUID(body["staff_id"]))
-            agent_id = staff.telephony_agent_id if staff else None
+            staff = session.get(StaffUser, staff_id)
+            if staff is None:
+                return
+            agent_id, phone, active = staff.telephony_agent_id, staff.phone, staff.is_active
         if agent_id:
-            get_telephony().set_agent_available(agent_id, bool(body["available"]))
+            # Exotel gets the status as it is now, not the one in the message: a retried, older message
+            # must not switch an agent back on after they went away.
+            available = active and presence.get_status(staff_id) == "available"
+            get_telephony().set_agent_available(agent_id, available, phone)
     elif kind == "webhook_event":
         messaging.process_event(int(body["id"]))
     elif kind == "audit_export":

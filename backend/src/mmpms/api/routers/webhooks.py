@@ -14,7 +14,7 @@ from fastapi.responses import PlainTextResponse
 
 from mmpms.config import get_settings
 from mmpms.db import session_scope
-from mmpms.errors import BadRequest, Forbidden, Unauthorized
+from mmpms.errors import BadRequest, Forbidden, Unauthorized, UnsupportedMediaType
 from mmpms.infra import get_queue
 from mmpms.providers import get_sms, get_whatsapp
 from mmpms.providers.base import InboundEvent, StatusEvent
@@ -95,9 +95,9 @@ async def telephony_script(request: Request) -> str:
 
 
 @router.api_route("/telephony/{stage}", methods=["GET", "POST"])
-async def telephony(stage: Literal["incoming", "answered", "completed", "agent_missed", "keypress"],
+async def telephony(stage: Literal["incoming", "answered", "completed", "agent_missed", "keypress", "agent"],
                     request: Request) -> dict[str, int]:
-    """Exotel calls these with GET query parameters (Passthru) or a form POST (status callbacks).
+    """Exotel calls these with GET query parameters (Passthru, popup) or a JSON POST (status callbacks).
 
     Answer quickly and always the same way: the IVR and the emergency option must never wait on us.
     """
@@ -107,7 +107,13 @@ async def telephony(stage: Literal["incoming", "answered", "completed", "agent_m
     params: dict[str, object] = dict(request.query_params)
     if request.method == "POST":
         body = await request.body()
-        if request.headers.get("content-type", "").startswith("application/json"):
+        content_type = request.headers.get("content-type", "")
+        if content_type.startswith("multipart/"):
+            # Exotel's default for status callbacks; we ask for JSON when placing each call.
+            log.error("telephony %s callback arrived as multipart; ask for StatusCallbackContentType=application/json",
+                      stage)
+            raise UnsupportedMediaType("send JSON or a URL-encoded form")
+        if content_type.startswith("application/json"):
             try:
                 params.update(json.loads(body or b"{}"))
             except ValueError as exc:

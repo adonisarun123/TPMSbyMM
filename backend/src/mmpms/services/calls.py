@@ -168,6 +168,21 @@ def apply_event(session: Session, event: CallEvent) -> str:
             presence.agent_missed(agent.id)
         return "agent missed"
 
+    if event.kind == "agent_ended":
+        # Exotel reports the end of every agent leg. The agent who took the call goes into wrap-up
+        # even if the end-of-call webhook never comes; one whose phone rang out while nobody had
+        # answered yet missed it. Agents whose ringing stopped because a colleague answered didn't.
+        agent = _find_agent(session, event.agent_phone)
+        if agent is None:
+            return "agent leg ended (unknown agent)"
+        if call.agent_staff_id == agent.id:
+            presence.call_ended(agent.id)
+            return "agent finished the call"
+        if call.answered_at is None:
+            presence.agent_missed(agent.id)
+            return "agent missed"
+        return "another agent answered"
+
     if event.kind == "keypress":
         return _reminder_keypress(session, call, event)
 

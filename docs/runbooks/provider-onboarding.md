@@ -35,7 +35,8 @@ start with a known placeholder or a short secret, and production refuses mock pr
 ## Exotel (calls)
 
 Settings: `MMPMS_TELEPHONY_PROVIDER=exotel`, `MMPMS_EXOTEL_SID`, `MMPMS_EXOTEL_SUBDOMAIN`
-(`api.in.exotel.com` for the Mumbai cluster), `MMPMS_EXOTEL_CALLER_ID` (the ExoPhone),
+(`api.in.exotel.com` for the Mumbai cluster), `MMPMS_EXOTEL_USERS_HOST` (`ccm-api.in.exotel.com`
+for Mumbai; Exotel's Users API, used to switch agents on and off), `MMPMS_EXOTEL_CALLER_ID` (the ExoPhone),
 `MMPMS_EXOTEL_REMINDER_FLOW_URL`, `MMPMS_RECORDING_URL_PREFIXES`; secrets `MMPMS_EXOTEL_API_KEY`
 and `MMPMS_EXOTEL_API_TOKEN`. Every webhook URL below ends with
 `?token=<MMPMS_TELEPHONY_WEBHOOK_TOKEN>` (it's in the `<name>/app` secret).
@@ -46,24 +47,35 @@ and `MMPMS_EXOTEL_API_TOKEN`. Every webhook URL below ends with
    Exotel and never depends on our servers.
 3. Passthru → `https://<api host>/webhooks/telephony/incoming`. Make **both** branches continue the
    call, so an outage on our side can't stop a patient getting through.
-4. Language and department menu, then Connect to the agents' group (record the call).
-5. Passthru after the connect → `/webhooks/telephony/answered` (sends the agent's number in
-   `DialWhomNumber`; this drives the screen pop).
-6. Passthru at the end → `/webhooks/telephony/completed` (sends `RecordingUrl`).
+4. Language and department menu, then Connect to the agents' group (record the call). In the
+   Connect applet's **Create popup** box, enter `https://<api host>/webhooks/telephony/agent`.
+   Exotel calls it for each agent it rings (`EventType` Dial, Ringing, Answered, Terminal, with the
+   agent's number in `DialWhomNumber`): Answered drives the screen pop; Terminal puts the agent
+   who took the call into wrap-up, and marks one whose phone rang out unanswered as away. **Ask
+   Exotel support to enable Answered and Terminal events for the account**: without them there is
+   no screen pop.
+5. Passthru straight after the Connect applet → `/webhooks/telephony/completed` (sends
+   `DialCallStatus`, `DialCallDuration` and `RecordingUrl`). A Passthru after Connect runs when the
+   conversation has ended, so it can't drive the screen pop.
 
 **Reminder flow** (outbound; its URL goes in `MMPMS_EXOTEL_REMINDER_FLOW_URL`):
 1. Greeting with dynamic text from `https://<api host>/webhooks/telephony/script` (we return the
    words in the patient's language: hospital, date and time only).
 2. Gather one digit → Passthru `/webhooks/telephony/keypress?step=menu`.
-3. If 2: connect to the agents' group (they get a screen pop).
+3. If 2: connect to the agents' group, with the same **Create popup** URL as the inbound flow
+   (so they get a screen pop).
 4. If 3: say "Press 3 again to cancel", gather → Passthru `/webhooks/telephony/keypress?step=confirm_cancel`.
-5. Status callback (set by us when placing the call) reports no-answer and busy: we retry once
-   after 30 minutes, then send an SMS.
+5. Status callback (set by us when placing the call, as JSON; Exotel's default multipart is
+   refused with a logged error) reports no-answer and busy: we retry once after 30 minutes, then
+   send an SMS.
 
-**Agents:** create each agent in Exotel, then in PMS Staff → Edit set their desk or mobile number
-and their Exotel agent ID. Until Exotel's availability API is wired into
-`providers/telephony.py`, switch agents on and off in the Exotel dashboard; the PMS status is
-then for information and supervision.
+**Agents:** create each agent in Exotel as a user with their desk or mobile number as a verified
+phone device, then in PMS Staff → Edit set the same number and their **Exotel user ID** (shown in
+Exotel's user list, or returned by the Users API). When an agent goes available in the PMS, the
+worker switches that phone on in Exotel (and their other phones off, since Exotel allows one on);
+away, offline or on a call switches it off. The Connect applet only rings phones that are on, so
+don't switch agents in the Exotel dashboard. SIP softphones can't be switched through Exotel's
+API; give agents a phone-number device. A failed switch is retried by the queue and logged.
 
 **Recordings:** set Exotel's recording retention to its minimum; the platform copies each
 recording into encrypted S3 straight after the call. Exotel has no per-call delete API.
@@ -71,8 +83,11 @@ recording into encrypted S3 straight after the call. Exotel has no per-call dele
 **Network:** once Exotel confirms the IP ranges its webhooks come from, set
 `telephony_webhook_cidrs` in Terraform so the WAF blocks those paths from anywhere else.
 
-Check every parameter name in `providers/telephony.py` against Exotel's current documentation
-during integration, and run a test call through each path before go-live.
+The parameter names in `providers/telephony.py` follow Exotel's documentation for Passthru, the
+Connect popup, status callbacks and the Users API. Run a test call through each path before
+go-live: an inbound call answered by an agent (screen pop, then wrap-up), one nobody answers, a
+click-to-call, a reminder call where the patient presses 1, 2 and 3, and an agent going available
+and away (check the phone's status in Exotel).
 
 ## Staff sign-in (Cognito)
 
