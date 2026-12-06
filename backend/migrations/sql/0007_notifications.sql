@@ -57,26 +57,42 @@ ALTER TABLE message_templates
     ADD CONSTRAINT message_templates_checker_is_not_maker
         CHECK (reviewed_by_staff_id <> drafted_by_staff_id);
 
--- What the checker approved is what gets sent: once a version leaves draft, its wording and
--- settings can't change, and only an approved version can be turned on.
+-- What the checker approved is what gets sent. Once a version leaves draft, its wording, settings
+-- and author can't change; once approved, neither can its review. A version only moves forward:
+--   draft -> in_review -> approved -> active -> retired
+--   in_review -> draft (sent back), and draft / in_review / approved -> discarded
+-- so an approved or active version can never be reopened for editing, and approval needs a
+-- review of the current submission (not one left over from an earlier send-back).
 CREATE FUNCTION message_templates_guard() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF OLD.status <> 'draft' AND
        (NEW.key, NEW.channel, NEW.language, NEW.version, NEW.body, NEW.variables, NEW.buttons, NEW.purpose,
-        NEW.category, NEW.send_roles)
+        NEW.category, NEW.send_roles, NEW.drafted_by_staff_id)
        IS DISTINCT FROM
        (OLD.key, OLD.channel, OLD.language, OLD.version, OLD.body, OLD.variables, OLD.buttons, OLD.purpose,
-        OLD.category, OLD.send_roles) THEN
+        OLD.category, OLD.send_roles, OLD.drafted_by_staff_id) THEN
         RAISE EXCEPTION 'template % v%: wording and settings are fixed once sent for review', OLD.key, OLD.version;
     END IF;
-    IF OLD.status IN ('retired', 'discarded') AND NEW.status <> OLD.status THEN
-        RAISE EXCEPTION 'template % v% is %; draft a new version instead', OLD.key, OLD.version, OLD.status;
+    IF OLD.status IN ('approved', 'active', 'retired') AND
+       (NEW.submitted_at, NEW.reviewed_by_staff_id, NEW.reviewed_at, NEW.review_note)
+       IS DISTINCT FROM (OLD.submitted_at, OLD.reviewed_by_staff_id, OLD.reviewed_at, OLD.review_note) THEN
+        RAISE EXCEPTION 'template % v%: the review is fixed once approved', OLD.key, OLD.version;
     END IF;
-    IF NEW.status = 'active' AND OLD.status NOT IN ('approved', 'active') THEN
-        RAISE EXCEPTION 'template % v%: only an approved version can be turned on', OLD.key, OLD.version;
-    END IF;
-    IF NEW.status = 'approved' AND OLD.status <> 'approved' AND NEW.reviewed_by_staff_id IS NULL THEN
-        RAISE EXCEPTION 'template % v%: approval needs a reviewer', OLD.key, OLD.version;
+    IF NEW.status IS DISTINCT FROM OLD.status THEN
+        IF NEW.status = 'active' AND OLD.status <> 'approved' THEN
+            RAISE EXCEPTION 'template % v%: only an approved version can be turned on', OLD.key, OLD.version;
+        END IF;
+        IF NOT ((OLD.status = 'draft' AND NEW.status IN ('in_review', 'discarded'))
+             OR (OLD.status = 'in_review' AND NEW.status IN ('approved', 'draft', 'discarded'))
+             OR (OLD.status = 'approved' AND NEW.status IN ('active', 'discarded'))
+             OR (OLD.status = 'active' AND NEW.status = 'retired')) THEN
+            RAISE EXCEPTION 'template % v%: a version that is % can''t become %; draft a new version instead',
+                OLD.key, OLD.version, OLD.status, NEW.status;
+        END IF;
+        IF NEW.status = 'approved' AND (NEW.reviewed_by_staff_id IS NULL OR NEW.reviewed_at IS NULL
+                                        OR NEW.submitted_at IS NULL OR NEW.reviewed_at < NEW.submitted_at) THEN
+            RAISE EXCEPTION 'template % v%: approval needs a review of this submission', OLD.key, OLD.version;
+        END IF;
     END IF;
     RETURN NEW;
 END

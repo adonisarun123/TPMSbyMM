@@ -61,8 +61,11 @@ def plan_follow_up(session: Session, appointment: Appointment) -> None:
     days = get_settings().follow_up_after_days
     if not days:
         return
-    visit_day = timeutil.to_local(appointment.attended_at or timeutil.now()).date()
-    run_at = timeutil.next_window_start(timeutil.local_datetime(visit_day + timedelta(days=days), time(11, 0)))
+    # Counted from the visit, not from when it was marked: the desk may record it days later.
+    due_day = timeutil.to_local(appointment.starts_at).date() + timedelta(days=days)
+    if due_day < timeutil.to_local(timeutil.now()).date():
+        return  # marked so late that the follow-up would no longer be timely
+    run_at = timeutil.next_window_start(timeutil.local_datetime(due_day, time(11, 0)))
     _add_job(session, "post_visit_follow_up", run_at, appointment_id=appointment.id,
              dedupe_key=f"followup:{appointment.id}")
 
@@ -284,9 +287,11 @@ def _run_follow_up(session: Session, job: ScheduledJob) -> None:
     contact = session.get(ContactPoint, appointment.contact_point_id)
     patient = session.get(Patient, appointment.patient_id)
     assert contact is not None and patient is not None
+    consented = False
     for channel in ("whatsapp", "sms"):
         if not consent.has_consent(session, contact.id, channel, "follow_up_care"):
             continue
+        consented = True
         try:
             template = find_template(session, "post_visit_followup", channel, patient.preferred_language)
         except NotFound:
@@ -298,7 +303,8 @@ def _run_follow_up(session: Session, job: ScheduledJob) -> None:
                                                      "status": message.status})
         job.status, job.result = "done", f"{channel} {message.status}"
         return
-    job.status, job.result = "skipped", "no follow-up consent"
+    job.status, job.result = "skipped", ("no active follow-up template for the channels agreed to" if consented
+                                         else "no follow-up consent")
 
 
 def handle_job(session: Session, job: ScheduledJob) -> None:

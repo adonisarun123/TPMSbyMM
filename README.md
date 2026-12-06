@@ -191,4 +191,6 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 | Who sends each template by hand | Confirmation and reminder: agents, front desk, supervisors. Follow-up: doctors, supervisors | Chosen per template version in PMS → Message templates |
 | Who sends "doctor running late" notices | Front desk and supervisors (the spec's department coordinator); only their department's doctors if their account has one | `SEND_DELAY_NOTICES` in `backend/src/mmpms/roles.py` |
 | Gap between delay notices to one session | 20 minutes | `MMPMS_DELAY_NOTICE_GAP_MINUTES` |
-| Follow-up after a visit | 3 days later at 11:00 IST, only with follow-up consent (0 turns it off) | `MMPMS_FOLLOW_UP_AFTER_DAYS` |
+| Follow-up after a visit | 3 days after the visit at 11:00 IST, only with follow-up consent; none if the visit is marked attended after that day (0 turns it off) | `MMPMS_FOLLOW_UP_AFTER_DAYS` |
+| Times in Hindi messages | 24-hour ("14:30 बजे"), no AM/PM | `format_time` in `services/templates.py` |
+| Length of each SMS value | Cut to 30 characters, DLT's limit per `{#var#}`: keep `MMPMS_HOSPITAL_NAME` within it | `SMS_VALUE_MAX` in `services/templates.py` |

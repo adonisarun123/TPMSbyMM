@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from mmpms import timeutil
 from mmpms.db import session_scope
@@ -111,11 +111,57 @@ def test_follow_up_goes_out_days_after_a_visit_only_with_its_own_consent(client)
     # A doctor can also send it by hand, about the completed visit.
     doctor = staff_headers(client, "DOCTOR")
     options = client.get("/api/notifications/options", params={"patient_id": patient_id}, headers=doctor).json()
-    assert [t["key"] for t in options["templates"]] == ["post_visit_followup"]
+    assert [(t["key"], t["needs_appointment"]) for t in options["templates"]] == [("post_visit_followup", True)]
     sent = _send(client, doctor, patient_id, contact_id, "post_visit_followup", ["sms"], appointment_id)
     assert sent.status_code == 200, sent.text
     assert "To stop" not in get_sms().sent[-1].payload["text"]  # type: ignore[attr-defined]
     assert "stop these messages" in get_sms().sent[-1].payload["text"]  # type: ignore[attr-defined]
+    with session_scope() as session:
+        by_hand = session.scalars(select(Message).where(Message.sent_by_staff_id.is_not(None))).one()
+        assert str(by_hand.appointment_id) == appointment_id
+
+
+def test_a_follow_up_by_hand_needs_a_recent_visit(client):
+    appointment_id, patient_id, contact_id = _booked(client, follow_up=True)
+    doctor = staff_headers(client, "DOCTOR")
+    # Its wording names no appointment, but a follow-up is always about one.
+    no_visit = _send(client, doctor, patient_id, contact_id, "post_visit_followup", ["whatsapp"])
+    assert no_visit.status_code == 400 and "appointment" in no_visit.json()["error"]["message"]
+    upcoming = _send(client, doctor, patient_id, contact_id, "post_visit_followup", ["whatsapp"], appointment_id)
+    assert upcoming.status_code == 409 and upcoming.json()["error"]["code"] == "appointment_not_eligible"
+
+    _attend(client, appointment_id)
+    timeutil.clock.set(datetime(2027, 1, 8, 12, 0, tzinfo=IST))  # 31 days after the visit
+    doctor = staff_headers(client, "DOCTOR")
+    old = _send(client, doctor, patient_id, contact_id, "post_visit_followup", ["whatsapp"], appointment_id)
+    assert old.status_code == 409 and "last 30 days" in old.json()["error"]["message"]
+
+
+def test_follow_up_is_timed_from_the_visit_not_from_when_it_was_marked(client):
+    late_id, _, _ = _booked(client, follow_up=True)  # Tuesday 8 Dec, 10:00
+    very_late_id, _, _ = _booked(client, phone="+919811111111", name="Meena Shah", at=slot(11), follow_up=True)
+    timeutil.clock.set(datetime(2026, 12, 10, 9, 0, tzinfo=IST))  # marked on Thursday
+    desk = staff_headers(client, "FRONT_DESK")
+    client.post(f"/api/appointments/{late_id}/outcome", headers=desk, json={"outcome": "attended"})
+    timeutil.clock.set(datetime(2026, 12, 14, 9, 0, tzinfo=IST))  # marked six days later
+    desk = staff_headers(client, "FRONT_DESK")
+    client.post(f"/api/appointments/{very_late_id}/outcome", headers=desk, json={"outcome": "attended"})
+    with session_scope() as session:
+        jobs = session.scalars(select(ScheduledJob).where(ScheduledJob.kind == "post_visit_follow_up")).all()
+        assert [(str(j.appointment_id), timeutil.to_local(j.run_at)) for j in jobs] == [
+            (late_id, datetime(2026, 12, 11, 11, 0, tzinfo=IST))]  # three days after the visit; none when too late
+
+
+def test_a_missing_follow_up_template_is_reported_as_such(client):
+    appointment_id, _, _ = _booked(client, follow_up=True)
+    _attend(client, appointment_id)
+    with session_scope() as session:
+        session.execute(text("UPDATE message_templates SET status = 'retired' WHERE key = 'post_visit_followup'"))
+    timeutil.clock.set(datetime(2026, 12, 11, 11, 1, tzinfo=IST))
+    tick()
+    with session_scope() as session:
+        job = session.scalars(select(ScheduledJob).where(ScheduledJob.kind == "post_visit_follow_up")).one()
+        assert job.status == "skipped" and job.result.startswith("no active follow-up template")
 
 
 def test_no_follow_up_without_consent_or_after_withdrawal(client):
@@ -154,8 +200,8 @@ def test_delay_notice_reaches_everyone_still_to_be_seen_in_a_session(client):
     desk = staff_headers(client, "FRONT_DESK")
     overview = client.get("/api/notifications/delay", headers=desk).json()
     assert [d["doctor_name"] for d in overview] == ["Dr. Asha Rao"]
-    assert overview[0]["sessions"] == [{"start": "09:30", "end": "13:30", "waiting": 3, "reachable": 2,
-                                        "last_notice": None}]
+    assert overview[0]["sessions"] == [{"start": "09:30", "end": "13:30", "off_schedule": False, "waiting": 3,
+                                        "reachable": 2, "last_notice": None}]
     doctor_id = overview[0]["doctor_id"]
 
     sent = client.post("/api/notifications/bulk-delay", headers=desk,
@@ -175,6 +221,37 @@ def test_delay_notice_reaches_everyone_still_to_be_seen_in_a_session(client):
         entries = session.scalars(select(AuditLog).where(AuditLog.action == "notification.bulk_sent")).all()
     assert [(e.details["sent"], e.details["not_reached"]) for e in entries] == [(2, 1), (2, 1)]
     assert all(e.patient_id is None for e in entries)  # one entry per notice, with counts
+
+
+def test_appointments_outside_the_schedule_are_one_session_that_keeps_its_identity(client):
+    _book_today(client)
+    with session_scope() as session:  # the schedule changed after these were booked
+        session.execute(text("DELETE FROM doctor_schedules WHERE weekday = 0"))
+    timeutil.clock.set(datetime(2026, 12, 7, 10, 58, tzinfo=IST))
+    desk = staff_headers(client, "FRONT_DESK")
+    [doctor] = client.get("/api/notifications/delay", headers=desk).json()
+    assert doctor["sessions"] == [{"start": "00:00", "end": "23:59", "off_schedule": True, "waiting": 3,
+                                   "reachable": 2, "last_notice": None}]
+    body = {"doctor_id": doctor["doctor_id"], "session_start": "00:00", "delay_minutes": 30}
+    assert client.post("/api/notifications/bulk-delay", headers=desk, json=body).json()["sent"] == 2
+
+    timeutil.clock.set(datetime(2026, 12, 7, 11, 1, tzinfo=IST))  # the 11:00 appointment has passed
+    again = client.post("/api/notifications/bulk-delay", headers=desk, json=body)
+    assert again.status_code == 409 and again.json()["error"]["code"] == "too_soon"
+
+
+def test_delay_notice_falls_back_to_sms_when_whatsapp_has_no_version(client):
+    _book_today(client)  # the 11:00 patient agreed to WhatsApp and SMS
+    with session_scope() as session:
+        session.execute(text("UPDATE message_templates SET status = 'retired' "
+                             "WHERE key = 'doctor_delay' AND channel = 'whatsapp'"))
+    desk = staff_headers(client, "FRONT_DESK")
+    doctor_id = client.get("/api/notifications/delay", headers=desk).json()[0]["doctor_id"]
+    sms_before = len(get_sms().sent)  # type: ignore[attr-defined]
+    sent = client.post("/api/notifications/bulk-delay", headers=desk,
+                       json={"doctor_id": doctor_id, "session_start": "09:30", "delay_minutes": 30}).json()
+    assert (sent["sent"], sent["not_reached"]) == (2, 1)
+    assert len(get_sms().sent) == sms_before + 2  # type: ignore[attr-defined]
 
 
 def test_delay_notices_stay_within_the_senders_department(client):

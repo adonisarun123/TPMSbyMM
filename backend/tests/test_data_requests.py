@@ -114,13 +114,50 @@ def test_desk_logs_a_correction_and_fixes_the_name(client):
     assert any(item["kind"] == "data_request" and reference in item["summary"] for item in timeline.json())
 
 
-def test_correcting_a_restricted_record_needs_break_glass(client):
+def test_a_correction_cant_blank_the_name_and_spacing_alone_is_no_change(client):
+    book_online(client)
+    desk = staff_headers(client, "FRONT_DESK")
+    patient = client.get("/api/patients", params={"q": "Ravi"}, headers=desk).json()[0]
+    blank = client.patch(f"/api/patients/{patient['id']}", headers=desk, json={"full_name": "   ", "reason": "typo"})
+    assert blank.status_code == 400
+    spaced = client.patch(f"/api/patients/{patient['id']}", headers=desk,
+                          json={"full_name": "  Ravi   Kumar ", "reason": "typo"})
+    assert spaced.status_code == 400 and "nothing to change" in spaced.json()["error"]["message"]
+    with session_scope() as session:
+        assert session.get(Patient, patient["id"]).full_name == "Ravi Kumar"
+        assert not session.scalars(select(AuditLog).where(AuditLog.action == "patient.corrected")).all()
+
+
+def test_correcting_or_logging_for_a_restricted_record_needs_break_glass(client):
     book_online(client, doctor="Dr. Sameer Joshi")  # Psychiatry
     agent = staff_headers(client, "AGENT")
     patient = client.get("/api/patients", params={"q": "Ravi"}, headers=agent).json()[0]
     response = client.patch(f"/api/patients/{patient['id']}", headers=agent,
                             json={"preferred_language": "hi", "reason": "patient asked"})
     assert response.status_code == 403
+    psychiatrist = staff_headers(client, "DOCTOR", email="psychiatrist@mmpms.local")  # treats them: no restriction
+    contact_id = client.get(f"/api/patients/{patient['id']}", headers=psychiatrist).json()["contacts"][0][
+        "contact_point_id"]
+    logged = client.post(f"/api/patients/{patient['id']}/data-requests", headers=agent,
+                         json={"kind": "access", "contact_point_id": contact_id,
+                               "details": "Wants a copy of the record"})
+    assert logged.status_code == 403 and logged.json()["error"]["code"] == "restricted_record"
+
+
+def test_merging_records_moves_their_data_requests(client):
+    headers = book_online(client, name="Ravi Kumar", at=slot(10))["headers"]
+    book_online(client, name="Ravi Kumaar", at=slot(11))  # a typo made a second record on the same phone
+    patients = {p["full_name"]: p["id"] for p in _patients(client, headers)}
+    asked = _ask(client, headers, patient_id=patients["Ravi Kumaar"]).json()
+    supervisor = staff_headers(client, "SUPERVISOR")
+    merged = client.post(f"/api/patients/{patients['Ravi Kumaar']}/merge", headers=supervisor,
+                         json={"into_patient_id": patients["Ravi Kumar"]})
+    assert merged.status_code == 200, merged.text
+
+    timeline = client.get(f"/api/patients/{patients['Ravi Kumar']}/timeline", headers=supervisor).json()
+    assert any(item["kind"] == "data_request" and asked["reference"] in item["summary"] for item in timeline)
+    [listed] = client.get("/api/data-requests", headers=staff_headers(client, "AUDITOR")).json()
+    assert listed["patient_id"] == patients["Ravi Kumar"] and listed["relation"] == "self"
 
 
 def test_overdue_requests_raise_an_alarm(client, caplog):

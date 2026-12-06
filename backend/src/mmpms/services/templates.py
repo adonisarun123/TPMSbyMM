@@ -60,8 +60,11 @@ NOT_SENT_BY_HAND = frozenset({"doctor_delay", "conversation_followup", "otp"})
 DRAFT_PURPOSES = ("appointment_reminders", "follow_up_care")
 SEND_ROLES = ("SUPERVISOR", "AGENT", "FRONT_DESK", "DOCTOR")
 MAX_BODY = {"whatsapp": 1024, "sms": 500}
+# DLT allows at most 30 characters in each {#var#}; longer values are cut so the SMS is still
+# accepted. Confirm the limit with your DLT operator.
+SMS_VALUE_MAX = 30
 # Outbound messages never name tests, results, diagnoses or treatments. This catches the obvious
-# ones; the checker reads every draft for the rest.
+# ones; the checker reads every draft for the rest. Each is matched at the start of a word.
 CLINICAL_WORDS = ("diagnos", "test result", "lab result", "report is ready", "biopsy", "scan result", "hiv",
                   "cancer", "tumour", "tumor", "chemo", "pregnan", "psychiatr", "oncolog", "prescription",
                   "medication", "dialysis")
@@ -93,13 +96,15 @@ def find_template(session: Session, key: str, channel: str, language: str) -> Me
 
 def _clean(value: str, max_len: int) -> str:
     # WhatsApp rejects new lines, tabs and long runs of spaces in variables.
-    return _WHITESPACE.sub(" ", value).strip()[:max_len]
+    return _WHITESPACE.sub(" ", value).strip()[:max_len].rstrip()
 
 
 def render(template: MessageTemplate, source: dict[str, Any]) -> Rendered:
     values: dict[str, str] = {}
     for spec in template.variables:
         name, kind, max_len = spec["name"], spec.get("type", "text"), int(spec.get("max_len", 40))
+        if template.channel == "sms":
+            max_len = min(max_len, SMS_VALUE_MAX)
         if kind not in ALLOWED_TYPES:
             raise ValueError(f"template {template.key} has unknown variable type {kind}")
         if name not in source:
@@ -118,8 +123,11 @@ def format_date(value: datetime, language: str) -> str:
     return local.strftime("%a %d %b").replace(" 0", " ")
 
 
-def format_time(value: datetime) -> str:
-    return timeutil.to_local(value).strftime("%I:%M %p").lstrip("0")
+def format_time(value: datetime, language: str = "en") -> str:
+    local = timeutil.to_local(value)
+    if language == "hi":
+        return f"{local.hour}:{local.minute:02d}"  # 24-hour, as Hindi notices write it ("14:30 बजे"), not "AM"/"PM"
+    return local.strftime("%I:%M %p").lstrip("0")
 
 
 def appointment_values(session: Session, appointment: Appointment, language: str) -> dict[str, str]:
@@ -133,7 +141,7 @@ def appointment_values(session: Session, appointment: Appointment, language: str
         "hospital_name": settings.hospital_name,
         "department": department.public_name,
         "date": format_date(appointment.starts_at, language),
-        "time": format_time(appointment.starts_at),
+        "time": format_time(appointment.starts_at, language),
         "hospital_phone": settings.hospital_phone,
     }
 
@@ -168,6 +176,11 @@ def variables_for(body: str, allowed: tuple[str, ...]) -> list[dict[str, Any]]:
     return [{"name": n, "type": VARIABLES[n][0], "max_len": VARIABLES[n][1]} for n in seen]
 
 
+def _mentions(text: str, word: str, *, whole: bool = False) -> bool:
+    """Whether a word starts with `word` (or is exactly it): "hiv" is not in "Shivaji" or "archive"."""
+    return re.search(r"\b" + re.escape(word) + (r"\b" if whole else ""), text) is not None
+
+
 def check_body(session: Session, channel: str, body: str) -> None:
     text = body.strip()
     if len(text) < 10:
@@ -179,11 +192,11 @@ def check_body(session: Session, channel: str, body: str) -> None:
     lower = text.lower()
     for name, public in session.execute(select(Department.name, Department.public_name)
                                         .where(Department.is_sensitive.is_(True))):
-        if name.lower() != public.lower() and name.lower() in lower:
+        if name.lower() != public.lower() and _mentions(lower, name.lower(), whole=True):
             raise BadRequest(f"the message names {name}, a sensitive department; use {{department}}, "
                              f"which sends its public name ({public})")
     for word in CLINICAL_WORDS:
-        if word in lower:
+        if _mentions(lower, word):
             raise BadRequest(f"the message mentions '{word}'; messages must not name tests, results, "
                              "diagnoses or treatments")
 

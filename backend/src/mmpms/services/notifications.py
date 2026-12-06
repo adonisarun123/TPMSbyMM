@@ -6,9 +6,12 @@ values are only the ones the template allows (no free text). Each send is audite
 notification.sent_manual.
 
 A delay notice goes to everyone whose appointment in one doctor's session is still ahead, by
-WhatsApp or else SMS, following their consent. Staff tied to a department can only send it for
-that department's doctors. A session gets at most one notice every few minutes
-(delay_notice_gap_minutes), and the audit log records the counts.
+WhatsApp or else SMS, following their consent and the versions active in their language. Staff
+tied to a department can only send it for that department's doctors. A session gets at most one
+notice every few minutes (delay_notice_gap_minutes), and the audit log records the counts.
+
+A follow-up message sent by hand is always about a visit marked attended in the last 30 days,
+whatever its wording shows.
 """
 
 import uuid
@@ -41,6 +44,7 @@ from mmpms.providers import ProviderError, get_sms, get_whatsapp
 from mmpms.services import access, booking, consent
 from mmpms.services.templates import (
     NOT_SENT_BY_HAND,
+    SYSTEM_TEMPLATES,
     Rendered,
     appointment_values,
     find_template,
@@ -98,11 +102,18 @@ def _consented(session: Session, contact_id: uuid.UUID) -> dict[str, list[str]]:
             for purpose in ("appointment_reminders", "follow_up_care")}
 
 
+def _needs_appointment(template: MessageTemplate) -> bool:
+    """A follow-up is always about a visit, whatever its wording uses; others only when they show one."""
+    return template.purpose == "follow_up_care" or needs_appointment(template.variables)
+
+
 def _allowed_for(purpose: str, appointment: Appointment) -> str | None:
     """Why this appointment can't be the subject of a message for this purpose, if it can't."""
     if purpose == "follow_up_care":
         if appointment.status != "completed":
             return "follow-up messages are only for visits that took place"
+        if appointment.starts_at <= timeutil.now() - RECENT_VISITS:
+            return f"follow-up messages are only for visits in the last {RECENT_VISITS.days} days"
     elif appointment.status not in booking.ACTIVE or appointment.starts_at <= timeutil.now():
         return "this appointment is no longer upcoming"
     return None
@@ -134,7 +145,7 @@ def options(session: Session, principal: StaffPrincipal, patient_id: uuid.UUID) 
                                             "needs_appointment": False})
         if row.channel not in entry["channels"]:
             entry["channels"].append(row.channel)
-        entry["needs_appointment"] = entry["needs_appointment"] or needs_appointment(template.variables)
+        entry["needs_appointment"] = entry["needs_appointment"] or _needs_appointment(template)
         if template.language == patient.preferred_language and template.description:
             entry["description"] = template.description
 
@@ -184,7 +195,7 @@ def prepare(session: Session, principal: StaffPrincipal, *, patient_id: uuid.UUI
         if principal.role not in template.send_roles:
             raise Forbidden("your role can't send this message")
         about = None
-        if needs_appointment(template.variables):
+        if _needs_appointment(template):
             if appointment is None:
                 raise BadRequest("choose the appointment this message is about")
             reason = _allowed_for(template.purpose, appointment)
@@ -230,11 +241,19 @@ def send(session: Session, principal: StaffPrincipal, **request: Any) -> list[Me
 
 
 # ------------------------------------------------------------------ doctor running late
+# Appointments outside today's schedule (it changed after they were booked) form one session with
+# a fixed identity. Deriving it from the appointments would move it as each one passes, losing the
+# panel's choice and the gap between notices. Assumes no schedule block starts at midnight.
+OFF_SCHEDULE = (time(0, 0), time(23, 59))
+DELAY_PURPOSE = SYSTEM_TEMPLATES["doctor_delay"][1]
+
+
 @dataclass
 class ClinicSession:
     start: time
     end: time
     waiting: list[Appointment] = field(default_factory=list)
+    off_schedule: bool = False
 
 
 def _in_scope(principal: StaffPrincipal, doctor: Doctor) -> bool:
@@ -255,9 +274,8 @@ def _sessions(blocks: list[DoctorSchedule], waiting: list[Appointment]) -> list[
         at = timeutil.to_local(appointment.starts_at).time()
         home = next((s for s in sessions if s.start <= at < s.end), None)
         (home.waiting if home else others).append(appointment)
-    if others:  # booked outside today's schedule (it changed after booking): one session of its own
-        sessions.append(ClinicSession(min(timeutil.to_local(a.starts_at).time() for a in others),
-                                      max(timeutil.to_local(a.ends_at).time() for a in others), others))
+    if others:
+        sessions.append(ClinicSession(*OFF_SCHEDULE, others, off_schedule=True))
     return [s for s in sessions if s.waiting]
 
 
@@ -273,10 +291,17 @@ def _waiting(session: Session, doctor_ids: list[uuid.UUID]) -> dict[uuid.UUID, l
     return grouped
 
 
-def _channel_for(session: Session, contact_id: uuid.UUID) -> str | None:
+def _delay_template(session: Session, appointment: Appointment) -> MessageTemplate | None:
+    """The delay notice by the first channel this phone agreed to that has an active version, if any."""
+    patient = session.get(Patient, appointment.patient_id)
+    assert patient is not None
     for channel in CHANNELS:
-        if consent.has_consent(session, contact_id, channel, "appointment_reminders"):
-            return channel
+        if not consent.has_consent(session, appointment.contact_point_id, channel, DELAY_PURPOSE):
+            continue
+        try:
+            return find_template(session, "doctor_delay", channel, patient.preferred_language)
+        except NotFound:
+            continue
     return None
 
 
@@ -306,8 +331,8 @@ def delay_overview(session: Session, principal: StaffPrincipal) -> list[dict[str
         for s in sessions:
             last = _last_batch(session, doctor.id, s.start)
             rows.append({
-                "start": s.start, "end": s.end, "waiting": len(s.waiting),
-                "reachable": sum(1 for a in s.waiting if _channel_for(session, a.contact_point_id)),
+                "start": s.start, "end": s.end, "off_schedule": s.off_schedule, "waiting": len(s.waiting),
+                "reachable": sum(1 for a in s.waiting if _delay_template(session, a) is not None),
                 "last_notice": None if last is None else {"at": last.created_at, "delay_minutes": last.delay_minutes,
                                                           "sent": last.sent},
             })
@@ -360,19 +385,14 @@ def send_delay(session: Session, principal: StaffPrincipal, *, doctor_id: uuid.U
     for appointment in match.waiting:
         at = format_time(appointment.starts_at)
         contact = session.get(ContactPoint, appointment.contact_point_id)
-        patient = session.get(Patient, appointment.patient_id)
-        assert contact is not None and patient is not None
-        channel = _channel_for(session, contact.id)
-        try:
-            template = find_template(session, "doctor_delay", channel, patient.preferred_language) if channel else None
-        except NotFound:
-            template = None
+        assert contact is not None
+        template = _delay_template(session, appointment)
         if template is None:
             batch.not_reached += 1
             not_reached.append(at)
             continue
         values = appointment_values(session, appointment, template.language) | {"delay_minutes": str(delay_minutes)}
-        message = deliver(session, template, render(template, values), contact, patient_id=patient.id,
+        message = deliver(session, template, render(template, values), contact, patient_id=appointment.patient_id,
                           appointment_id=appointment.id, staff_id=principal.id, batch_id=batch.id)
         if message.status == "failed":
             batch.failed += 1
@@ -382,6 +402,7 @@ def send_delay(session: Session, principal: StaffPrincipal, *, doctor_id: uuid.U
     audit.record(session, Actor.staff(principal.id), "notification.bulk_sent", entity_type="doctor",
                  entity_id=doctor.id, details={
                      "batch_id": str(batch.id), "kind": "doctor_delay", "session_start": match.start.isoformat(),
+                     "off_schedule": match.off_schedule,
                      "delay_minutes": delay_minutes, "recipients": batch.recipients, "sent": batch.sent,
                      "failed": batch.failed, "not_reached": batch.not_reached})
     return DelayResult(batch, not_reached, failed)

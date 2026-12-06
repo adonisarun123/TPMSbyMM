@@ -136,7 +136,7 @@ function DelayPanel({ onClose }: { onClose: () => void }) {
       {result && (
         <p className="ok" role="status">
           Sent to {result.sent} of {result.recipients}.
-          {result.not_reached > 0 && ` Not reached (no consent to messages): ${result.not_reached_times.join(", ")}; please phone them.`}
+          {result.not_reached > 0 && ` Couldn't be messaged (no consent, or no message in their language): ${result.not_reached_times.join(", ")}; please phone them.`}
           {result.failed > 0 && ` Not delivered: ${result.failed_times.join(", ")}.`}
         </p>
       )}
@@ -149,7 +149,7 @@ function DelayPanel({ onClose }: { onClose: () => void }) {
             return (
               <li key={`${d.doctor_id}-${s.start}`} className={on ? "on" : undefined}>
                 <span>
-                  <strong>{d.doctor_name}</strong> <span className="muted">· {d.department_name} · {s.start}–{s.end}</span>
+                  <strong>{d.doctor_name}</strong> <span className="muted">· {d.department_name} · {s.off_schedule ? "outside today's schedule" : `${s.start}–${s.end}`}</span>
                   <span className="sub small-text muted">
                     {" "}{s.waiting} still to be seen, {s.reachable} can be messaged
                     {s.last_notice && ` · last notice ${timeOf(s.last_notice.at)} (${s.last_notice.delay_minutes} min, sent to ${s.last_notice.sent})`}

@@ -14,6 +14,7 @@ import re
 import uuid
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from mmpms import audit, timeutil
@@ -88,8 +89,15 @@ def draft(session: Session, principal: StaffPrincipal, *, key: str, channel: str
         description=(description or "").strip() or (latest.description if latest else None),
         drafted_by_staff_id=principal.id,
     )
-    session.add(template)
-    session.flush()
+    try:
+        # The lock above only covers versions that exist: two first drafts of a new template at
+        # once both get here, and the database lets only one through.
+        with session.begin_nested():
+            session.add(template)
+            session.flush()
+    except IntegrityError:
+        raise Conflict("a version of this template is already being worked on; finish or discard it first",
+                       code="draft_exists") from None
     audit.record(session, Actor.staff(principal.id), "template.drafted", entity_type="message_template",
                  entity_id=template.id, details={"key": key, "channel": channel, "language": language,
                                                  "version": template.version})
@@ -116,6 +124,8 @@ def submit(session: Session, principal: StaffPrincipal, template_id: uuid.UUID) 
     if template.status != "draft":
         raise Conflict("only a draft can be sent for review", code="not_draft")
     template.status, template.submitted_at = "in_review", timeutil.now()
+    # A fresh submission gets a fresh review. An earlier send-back's note stays in the audit log.
+    template.reviewed_by_staff_id = template.reviewed_at = template.review_note = None
     audit.record(session, Actor.staff(principal.id), "template.submitted", entity_type="message_template",
                  entity_id=template.id, details={"key": template.key, "version": template.version})
     return template
@@ -137,7 +147,7 @@ def review(session: Session, principal: StaffPrincipal, template_id: uuid.UUID, 
     audit.record(session, Actor.staff(principal.id), "template.approved" if approve else "template.returned",
                  entity_type="message_template", entity_id=template.id,
                  details={"key": template.key, "version": template.version, "channel": template.channel,
-                          "language": template.language})
+                          "language": template.language, "note": note})
     return template
 
 

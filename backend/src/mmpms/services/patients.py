@@ -2,9 +2,9 @@
 
 Duplicates mostly come from shared phones: booking only reuses a record on an exact name and
 date-of-birth match, so a typo makes a second record. A supervisor merges them. Appointments,
-messages, calls, call-list tasks and phone links move to the surviving record. The merged record
-stays, pointing at the survivor, because its consent history and audit entries can never be
-rewritten; readers follow the pointer.
+messages, calls, call-list tasks, data requests and phone links move to the surviving record.
+The merged record stays, pointing at the survivor, because its consent history and audit entries
+can never be rewritten; readers follow the pointer.
 """
 
 import uuid
@@ -15,7 +15,7 @@ from sqlalchemy.orm import Session
 from mmpms import audit, timeutil
 from mmpms.audit import Actor
 from mmpms.errors import BadRequest, Conflict, NotFound
-from mmpms.models import Appointment, Call, CallTask, Message, Patient, PatientContact
+from mmpms.models import Appointment, Call, CallTask, DataRequest, Message, Patient, PatientContact
 
 
 def merge(session: Session, actor: Actor, source_id: uuid.UUID, target_id: uuid.UUID) -> Patient:
@@ -30,7 +30,7 @@ def merge(session: Session, actor: Actor, source_id: uuid.UUID, target_id: uuid.
     if target.merged_into_id:
         raise BadRequest("merge into the record that is being kept, not one that was merged away")
 
-    for model in (Appointment, Message, Call, CallTask):
+    for model in (Appointment, Message, Call, CallTask, DataRequest):
         session.execute(update(model).where(model.patient_id == source.id).values(patient_id=target.id))
     target_links = set(session.scalars(select(PatientContact.contact_point_id)
                                        .where(PatientContact.patient_id == target.id)))

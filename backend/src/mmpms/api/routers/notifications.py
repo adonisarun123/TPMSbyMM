@@ -76,7 +76,7 @@ def delay_overview(principal: StaffPrincipal = Depends(staff_with(SEND_DELAY_NOT
         DelayDoctorOut(
             doctor_id=d["doctor_id"], doctor_name=d["doctor_name"], department_name=d["department_name"],
             sessions=[DelaySessionOut(start=s["start"].strftime("%H:%M"), end=s["end"].strftime("%H:%M"),
-                                      waiting=s["waiting"], reachable=s["reachable"],
+                                      off_schedule=s["off_schedule"], waiting=s["waiting"], reachable=s["reachable"],
                                       last_notice=DelayNoticeOut(**s["last_notice"]) if s["last_notice"] else None)
                       for s in d["sessions"]])
         for d in notifications.delay_overview(db, principal)

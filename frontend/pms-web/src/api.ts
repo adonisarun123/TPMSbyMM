@@ -141,7 +141,8 @@ export type SendRequest = {
 export type DelayDoctor = {
   doctor_id: string; doctor_name: string; department_name: string;
   sessions: {
-    start: string; end: string; waiting: number; reachable: number;
+    // off_schedule: appointments outside today's schedule, grouped; start is still what identifies it
+    start: string; end: string; off_schedule: boolean; waiting: number; reachable: number;
     last_notice: { at: string; delay_minutes: number; sent: number } | null;
   }[];
 };

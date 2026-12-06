@@ -457,8 +457,9 @@ class DelayNoticeOut(BaseModel):
 
 
 class DelaySessionOut(BaseModel):
-    start: str  # HH:MM, hospital time
+    start: str  # HH:MM, hospital time; identifies the session when sending
     end: str
+    off_schedule: bool  # appointments outside today's schedule, grouped together (start and end are 00:00, 23:59)
     waiting: int  # appointments still ahead in this session
     reachable: int  # of those, phones that agreed to appointment messages by WhatsApp or SMS
     last_notice: DelayNoticeOut | None

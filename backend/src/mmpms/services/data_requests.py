@@ -58,7 +58,7 @@ def _kept(session: Session, patient_id: uuid.UUID) -> Patient:
 
 def raise_request(session: Session, *, kind: str, details: str, contact: ContactPoint,
                   patient_id: uuid.UUID | None, channel: str, actor: Actor,
-                  staff_id: uuid.UUID | None = None) -> DataRequest:
+                  staff_id: uuid.UUID | None = None, grant_id: uuid.UUID | None = None) -> DataRequest:
     settings = get_settings()
     details = details.strip()
     if kind not in KINDS:
@@ -87,7 +87,7 @@ def raise_request(session: Session, *, kind: str, details: str, contact: Contact
     session.add(request)
     session.flush()
     audit.record(session, actor, "data_request.received", entity_type="data_request", entity_id=request.id,
-                 patient_id=patient_id, details={"kind": kind, "channel": channel})
+                 patient_id=patient_id, grant_id=grant_id, details={"kind": kind, "channel": channel})
     return request
 
 

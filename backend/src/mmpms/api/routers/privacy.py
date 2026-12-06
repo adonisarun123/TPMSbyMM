@@ -131,12 +131,17 @@ def decide(request_id: uuid.UUID, body: DataRequestDecisionIn,
 def log_request(patient_id: uuid.UUID, body: StaffDataRequestIn,
                 principal: StaffPrincipal = Depends(staff_with(LOG_DATA_REQUESTS)),
                 db: Session = DbSession) -> StaffDataRequestOut:
+    patient = db.get(Patient, patient_id)
+    if patient is None:
+        raise NotFound("patient not found")
+    # Like opening the record: a restricted patient needs break-glass first.
+    grant_id = access.require_access(db, principal, patient.merged_into_id or patient.id)
     contact = db.get(ContactPoint, body.contact_point_id)
     if contact is None:
         raise NotFound("phone number not found")
     request = data_requests.raise_request(db, kind=body.kind, details=body.details, contact=contact,
                                           patient_id=patient_id, channel="desk",
-                                          actor=Actor.staff(principal.id), staff_id=principal.id)
+                                          actor=Actor.staff(principal.id), staff_id=principal.id, grant_id=grant_id)
     return _staff(db, request)
 
 
@@ -148,10 +153,13 @@ def correct_patient(patient_id: uuid.UUID, body: PatientCorrectionIn,
     if patient is None or patient.merged_into_id:
         raise NotFound("patient not found")
     grant_id = access.require_access(db, principal, patient.id)
-    changes = {k: v for k, v in body.model_dump(exclude={"reason"}, exclude_none=True).items()
-               if getattr(patient, k) != v}
-    if "full_name" in changes:
-        changes["full_name"] = " ".join(changes["full_name"].split())
+    proposed = body.model_dump(exclude={"reason"}, exclude_none=True)
+    if "full_name" in proposed:
+        # Normalised before comparing, so spacing alone is no change and a blank name is refused.
+        proposed["full_name"] = " ".join(proposed["full_name"].split())
+        if len(proposed["full_name"]) < 2:
+            raise BadRequest("enter the patient's full name")
+    changes = {k: v for k, v in proposed.items() if getattr(patient, k) != v}
     if not changes:
         raise BadRequest("nothing to change")
     if "date_of_birth" in changes and changes["date_of_birth"] > timeutil.to_local(timeutil.now()).date():

@@ -1,11 +1,15 @@
+from datetime import datetime, timedelta
+
 import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
 
+from mmpms import timeutil
 from mmpms.db import session_scope
 from mmpms.models import AuditLog, MessageTemplate
 from mmpms.providers import get_whatsapp
-from tests.conftest import staff_headers, tick
+from mmpms.services.templates import format_time, render
+from tests.conftest import IST, staff_headers, tick
 from tests.helpers import book_online, slot
 
 NEW_WORDING = ("Hello {patient_first_name}, you are booked at {hospital_name} ({department}) on {date} at {time}. "
@@ -95,10 +99,22 @@ def test_checker_sends_a_draft_back_with_a_note(client):
     returned = client.post(f"/api/message-templates/{template_id}/review", headers=auditor,
                            json={"approve": False, "note": "Say 'Please arrive early' without the 15 minutes."}).json()
     assert returned["status"] == "draft" and returned["review_note"].startswith("Say")
+    timeutil.clock.advance(timedelta(minutes=5))  # the author takes a few minutes to fix it
     edited = client.put(f"/api/message-templates/{template_id}", headers=admin,
                         json={"body": NEW_WORDING.replace(" 15 minutes", ""), "send_roles": ["FRONT_DESK"]})
     assert edited.status_code == 200 and "15 minutes" not in edited.json()["body"]
-    assert client.post(f"/api/message-templates/{template_id}/submit", headers=admin).json()["status"] == "in_review"
+    resubmitted = client.post(f"/api/message-templates/{template_id}/submit", headers=admin).json()
+    # A fresh review: the earlier one doesn't carry over, and its note stays in the audit log.
+    assert resubmitted["status"] == "in_review" and resubmitted["reviewed_by"] is None
+    assert resubmitted["review_note"] is None
+    with session_scope() as session:
+        entry = session.scalars(select(AuditLog).where(AuditLog.action == "template.returned")).one()
+        assert entry.details["note"].startswith("Say")
+        # Even with the earlier reviewer put back, the database won't count that review.
+        with pytest.raises(DBAPIError, match="review of this submission"), session.begin_nested():
+            session.execute(text("UPDATE message_templates SET status = 'approved', reviewed_by_staff_id = "
+                                 "(SELECT id FROM staff_users WHERE role = 'AUDITOR'), reviewed_at = :at "
+                                 "WHERE id = :id"), {"id": template_id, "at": returned["reviewed_at"]})
 
 
 def test_wording_is_fixed_in_the_database_once_submitted(client):
@@ -113,8 +129,35 @@ def test_wording_is_fixed_in_the_database_once_submitted(client):
                              "WHERE id = :id"), {"id": template_id})
 
 
+def test_an_approved_version_can_never_be_reopened_or_skip_review(client):
+    admin, auditor = staff_headers(client, "ADMIN"), staff_headers(client, "AUDITOR")
+    template_id = _draft(client, admin).json()["id"]
+    with pytest.raises(DBAPIError, match="can't become approved"), session_scope() as session:
+        session.execute(text("UPDATE message_templates SET status = 'approved', reviewed_by_staff_id = "
+                             "(SELECT id FROM staff_users WHERE role = 'AUDITOR'), reviewed_at = now() "
+                             "WHERE id = :id"), {"id": template_id})
+    client.post(f"/api/message-templates/{template_id}/submit", headers=admin)
+    client.post(f"/api/message-templates/{template_id}/review", headers=auditor,
+                json={"approve": True, "checked_for_health_information": True})
+    for status in ("draft", "in_review"):
+        with pytest.raises(DBAPIError, match=f"can't become {status}"), session_scope() as session:
+            session.execute(text("UPDATE message_templates SET status = :s WHERE id = :id"),
+                            {"s": status, "id": template_id})
+    with pytest.raises(DBAPIError, match="review is fixed"), session_scope() as session:
+        session.execute(text("UPDATE message_templates SET review_note = 'edited later' WHERE id = :id"),
+                        {"id": template_id})
+    with session_scope() as session:
+        active = session.scalars(select(MessageTemplate.id).where(
+            MessageTemplate.key == "appointment_reminder", MessageTemplate.status == "active")).first()
+    with pytest.raises(DBAPIError, match="can't become draft"), session_scope() as session:
+        session.execute(text("UPDATE message_templates SET status = 'draft' WHERE id = :id"), {"id": active})
+
+
 @pytest.mark.parametrize(("overrides", "message"), [
     ({"body": "Hello {patient_first_name}, your result is ready at {hospital_name}."}, None),
+    # Words are matched at their start: "hiv" is not in "Shivaji", "psychiatr" not in "the Psych ward's archive".
+    ({"body": "Hello {patient_first_name}, our Shivaji Nagar clinic and archive open on {date}."}, None),
+    ({"body": "Hello {patient_first_name}, an HIV clinic opens on {date}."}, "must not name tests"),
     ({"body": "Hello {patient_name}, see you at {hospital_name}."}, "not a value the system can fill in"),
     ({"body": "{patient_first_name}, see you at {hospital_name}."}, "start or end with a value"),
     ({"body": "Hello {patient_first_name}, see you at the Psychiatry clinic."}, "sensitive department"),
@@ -146,6 +189,20 @@ def test_new_templates_need_a_purpose_and_one_draft_at_a_time(client):
         == "discarded"
     assert client.post("/api/message-templates", headers=admin,
                        json=prep | {"purpose": "appointment_reminders"}).json()["version"] == 2
+
+
+def test_sms_values_fit_dlt_and_hindi_times_have_no_am_pm(client):
+    sms = MessageTemplate(key="booking_confirmation", channel="sms", language="en", body="Welcome to {hospital_name}.",
+                          variables=[{"name": "hospital_name", "type": "text", "max_len": 40}], buttons=[])
+    long_name = "Sri Venkateswara Institute of Medical Sciences"
+    assert render(sms, {"hospital_name": long_name}).values["hospital_name"] == "Sri Venkateswara Institute of"
+    whatsapp = MessageTemplate(key="booking_confirmation", channel="whatsapp", language="en", body=sms.body,
+                               variables=sms.variables, buttons=[])
+    assert len(render(whatsapp, {"hospital_name": long_name}).values["hospital_name"]) == 40
+
+    afternoon = datetime(2026, 12, 7, 14, 30, tzinfo=IST)
+    assert (format_time(afternoon, "hi"), format_time(afternoon, "en")) == ("14:30", "2:30 PM")
+    assert format_time(afternoon.replace(hour=9, minute=5), "hi") == "9:05"
 
 
 def test_system_templates_are_replaced_not_retired_and_roles_are_separate(client):

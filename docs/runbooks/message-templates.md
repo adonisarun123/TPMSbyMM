@@ -11,7 +11,8 @@ one exception, and it only goes to a patient who has just written to us).
    what it is for (appointment service or follow-up care; the system's own templates have this
    fixed) and which roles may send it by hand from a patient's record.
 2. **Send for review (admin).** From then on the wording can't be changed; the database refuses
-   it. To change it, discard the version and draft a new one.
+   it. To change it, discard the version and draft a new one. Versions only move forward: an
+   approved or active version can never be reopened, and each submission needs its own review.
 3. **Review (auditor).** Message templates shows what is waiting, the wording it replaces, and
    the text exactly as it will be registered. Approve only after checking that it:
    - names no test, result, diagnosis or treatment (preparation describes what to do, such as
@@ -52,19 +53,21 @@ templates Meta approved; if they don't, do the same.
 | `{patient_first_name}` | First name only |
 | `{hospital_name}`, `{hospital_phone}` | From settings |
 | `{department}` | The department's public name |
-| `{date}`, `{time}` | The appointment's, in the patient's language |
+| `{date}`, `{time}` | The appointment's, in the patient's language (Hindi times are 24-hour, e.g. "14:30 बजे") |
 | `{delay_minutes}` | Delay notices only |
 | `{code}`, `{minutes}` | OTP only |
 
-Doctors' names are not available: a doctor's name can reveal the specialty.
+Doctors' names are not available: a doctor's name can reveal the specialty. In SMS, each value is
+cut to 30 characters, the most DLT allows in a `{#var#}` (confirm with your operator); keep the
+hospital name in settings within that, or SMS will carry a shortened name.
 
 ## Sending a message by hand
 
 Patient record → **Send message**: choose the phone, the message, the channels and, where the
 message needs one, the appointment; **Preview** shows the exact text; **Send now** sends it.
 The list only offers templates your role may send, and only channels that phone agreed to for
-that purpose. Follow-up messages need a visit marked attended in the last 30 days; appointment
-messages need an upcoming appointment. Sends are refused outside 09:00–20:00 IST and when the
+that purpose. Follow-up messages always need a visit marked attended in the last 30 days, even
+when the wording doesn't mention it; appointment messages need an upcoming appointment. Sends are refused outside 09:00–20:00 IST and when the
 same message went to the same phone in the last 10 minutes. Each send is in the audit log
 (`notification.sent_manual`) and on the patient's timeline with the sender's name.
 
@@ -73,7 +76,9 @@ same message went to the same phone in the last 10 minutes. Each send is in the 
 Appointments → **Doctor running late** (front desk and supervisors). It lists today's sessions
 that still have appointments ahead, with how many of those patients can be messaged. Choose the
 session and the delay; everyone whose appointment is still ahead gets the delay notice by
-WhatsApp, or SMS if that is what they agreed to. The result lists the appointment times of
+WhatsApp, or SMS if that is what they agreed to or there is no WhatsApp version in their
+language. Appointments outside today's schedule (it changed after they were booked) are listed
+together as one session, "outside today's schedule". The result lists the appointment times of
 anyone who couldn't be messaged, so the desk can phone them. A session can be told again after
 20 minutes (`MMPMS_DELAY_NOTICE_GAP_MINUTES`). Staff with a department on their account only see
 that department's doctors. The audit log has one `notification.bulk_sent` entry per notice, with
@@ -83,6 +88,8 @@ the counts.
 
 Patients agree to follow-ups separately from reminders, per channel: on the booking website (an
 unticked box), in My bookings, or by staff on the patient record. When a visit is marked
-attended, one follow-up is planned for 3 days later at 11:00 IST
-(`MMPMS_FOLLOW_UP_AFTER_DAYS`; 0 turns it off). Consent is checked when it is due, so a
-withdrawal in the meantime stops it. Doctors and supervisors can also send it by hand.
+attended, one follow-up is planned for 3 days after the visit at 11:00 IST
+(`MMPMS_FOLLOW_UP_AFTER_DAYS`; 0 turns it off). A visit marked attended after that day gets no
+automatic follow-up. Consent is checked when it is due, so a withdrawal in the meantime stops
+it; a job skipped with "no active follow-up template" means a template needs turning on, not
+that the patient refused. Doctors and supervisors can also send it by hand.

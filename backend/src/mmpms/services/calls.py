@@ -355,7 +355,7 @@ def reminder_script(session: Session, provider_call_id: str) -> str:
     language = patient.preferred_language if patient.preferred_language in REMINDER_SCRIPT else "en"
     return REMINDER_SCRIPT[language].format(hospital=get_settings().hospital_name,
                                             date=format_date(appointment.starts_at, language),
-                                            time=format_time(appointment.starts_at))
+                                            time=format_time(appointment.starts_at, language))
 
 
 # ------------------------------------------------------------------ clean-up when an end event is lost
