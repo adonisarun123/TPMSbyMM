@@ -11,7 +11,9 @@ from sqlalchemy.orm import Session
 from mmpms import audit
 from mmpms.audit import Actor
 from mmpms.auth import StaffPrincipal
+from mmpms.db import after_commit
 from mmpms.errors import BadRequest, Conflict, NotFound
+from mmpms.infra import get_queue
 from mmpms.models import Branch, Department, Doctor, DoctorSchedule, StaffUser
 from mmpms.phone import InvalidPhone, normalize_phone
 from mmpms.roles import TAKE_CALLS, Role
@@ -106,6 +108,7 @@ def update_staff(session: Session, admin: StaffPrincipal, staff_id: uuid.UUID, *
                  telephony_agent_id: str | None = None) -> StaffUser:
     member = _staff(session, staff_id)
     before = _sensitive_access(session, member)
+    old_agent_id, old_phone = member.telephony_agent_id, member.phone
     changes: dict[str, object] = {}
     if full_name is not None and full_name.strip() != member.full_name:
         member.full_name = changes["full_name"] = full_name.strip()
@@ -132,6 +135,12 @@ def update_staff(session: Session, admin: StaffPrincipal, staff_id: uuid.UUID, *
         audit.record(session, Actor.staff(admin.id), "staff.updated", entity_type="staff", entity_id=member.id,
                      details=changes)
         _alert_if_granted(session, admin, member, before)
+    if member.role in TAKE_CALLS and (member.telephony_agent_id, member.phone) != (old_agent_id, old_phone):
+        # Exotel must follow at once: the new phone or Exotel user gets the agent's current status,
+        # and a replaced Exotel user is switched off. Sent after commit, so the worker reads the change.
+        message = {"type": "agent_availability", "staff_id": str(member.id),
+                   "previous_agent_id": old_agent_id if old_agent_id != member.telephony_agent_id else None}
+        after_commit(session, lambda: get_queue().send(message))
     return member
 
 

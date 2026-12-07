@@ -81,11 +81,11 @@ def require_access(session: Session, principal: StaffPrincipal, patient_id: uuid
 
 
 def require_access_to_all(session: Session, principal: StaffPrincipal,
-                          patient_ids: list[uuid.UUID]) -> uuid.UUID | None:
+                          patient_ids: list[uuid.UUID]) -> dict[uuid.UUID, uuid.UUID | None]:
     """Like require_access, for something that belongs to several patients at once (a call from a
-    shared phone): every restricted one among them needs a grant. Returns the first grant's ID."""
-    grant_ids = [require_access(session, principal, patient_id) for patient_id in patient_ids]
-    return next((g for g in grant_ids if g is not None), None)
+    shared phone): every restricted one among them needs a grant. Returns each patient's grant ID
+    (None where no grant was needed), so the audit log can name every patient concerned."""
+    return {patient_id: require_access(session, principal, patient_id) for patient_id in patient_ids}
 
 
 def break_glass(session: Session, principal: StaffPrincipal, patient_id: uuid.UUID, reason_code: str,

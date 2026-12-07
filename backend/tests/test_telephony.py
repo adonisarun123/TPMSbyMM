@@ -172,7 +172,7 @@ def _exotel():
                            "https://my.exotel.com/flow/1")
 
 
-def _fake_users_api(devices, refuse=None):
+def _fake_users_api(devices, refuse=None, refuse_in_200=False):
     """Exotel's Users API: GET a user with their devices, PUT one device on or off."""
     import httpx
 
@@ -187,7 +187,7 @@ def _fake_users_api(devices, refuse=None):
                 "code": 200, "status": "success", "data": {"id": "u1", "devices": devices}}})
         device_id = int(request.url.path.rsplit("/", 1)[1])
         if refuse:
-            return httpx.Response(403, json={"http_code": 403, "response": {
+            return httpx.Response(200 if refuse_in_200 else 403, json={"http_code": 403, "response": {
                 "code": 403, "status": "failure", "error_data": {"code": refuse, "description": "Device is ON"}}})
         device = next(d for d in devices if d["id"] == device_id)
         device["available"] = json.loads(request.content)["available"]
@@ -201,7 +201,7 @@ def test_exotel_switches_the_agents_phone_on_and_their_other_phones_off():
     devices = [
         {"id": 11, "contact_uri": "+919800000001", "type": "tel", "available": True, "verified": True},
         {"id": 12, "contact_uri": "+919800000002", "type": "tel", "available": False, "verified": True},
-        {"id": 13, "contact_uri": "sip:aarti", "type": "sip", "available": True, "verified": True},
+        {"id": 13, "contact_uri": "sip:aarti", "type": "sip", "available": False, "verified": True},
     ]
     exotel = _exotel()
     exotel._http, seen = _fake_users_api(devices)
@@ -214,7 +214,21 @@ def test_exotel_switches_the_agents_phone_on_and_their_other_phones_off():
     assert [r.method for r in seen] == ["GET"]
 
     exotel.set_agent_available("u1", False, AGENT_PHONE)
-    assert [d["available"] for d in devices] == [False, False, True]  # a SIP softphone can't be switched
+    assert [d["available"] for d in devices] == [False, False, False]
+
+
+def test_a_softphone_left_on_is_reported_not_ignored(caplog):
+    from mmpms.providers.telephony import TelephonyError
+
+    devices = [{"id": 12, "contact_uri": "+919800000002", "type": "tel", "available": True, "verified": True},
+               {"id": 13, "contact_uri": "sip:aarti", "type": "sip", "available": True, "verified": True}]
+    exotel = _exotel()
+    exotel._http, _ = _fake_users_api(devices)
+    with pytest.raises(TelephonyError, match="SIP softphone"):
+        exotel.set_agent_available("u1", True, AGENT_PHONE)  # Exotel would refuse: another device is on
+    exotel.set_agent_available("u1", False, AGENT_PHONE)
+    assert [d["available"] for d in devices] == [False, True]  # the phone is off; the softphone can't be
+    assert any("EXOTEL_SOFTPHONE_ON" in r.getMessage() for r in caplog.records)
 
 
 def test_exotel_refusals_and_unknown_phones_are_errors_not_guesses():
@@ -231,6 +245,9 @@ def test_exotel_refusals_and_unknown_phones_are_errors_not_guesses():
     with pytest.raises(TelephonyError, match="isn't verified"):
         exotel.set_agent_available("u1", True, AGENT_PHONE)
     exotel._http, _ = _fake_users_api(devices, refuse=10810)
+    with pytest.raises(TelephonyError, match="403, code 10810"):
+        exotel.set_agent_available("u1", True, "+919800000001")
+    exotel._http, _ = _fake_users_api(devices, refuse=10810, refuse_in_200=True)  # failure inside an HTTP 200
     with pytest.raises(TelephonyError, match="403, code 10810"):
         exotel.set_agent_available("u1", True, "+919800000001")
 
@@ -259,12 +276,19 @@ def test_exotel_status_callbacks_and_popup_events_are_understood():
     assert (done.status, done.duration_seconds) == ("busy", 0)
 
     popup = {"CallSid": "abc", "From": "09876543210", "DialWhomNumber": "09800000002"}
-    assert exotel.parse("agent", {**popup, "EventType": "Dial", "Status": "busy"}) == []
     assert exotel.parse("agent", {**popup, "EventType": "Ringing", "Status": "busy"}) == []
+    [dialled] = exotel.parse("agent", {**popup, "EventType": "Dial", "Status": "busy"})
     [answered] = exotel.parse("agent", {**popup, "EventType": "Answered", "Status": "busy"})
     [ended] = exotel.parse("agent", {**popup, "EventType": "Terminal", "Status": "free"})
+    assert (dialled.kind, dialled.at) == ("agent_dialled", timeutil.now().timestamp())
     assert (answered.kind, answered.agent_phone, answered.from_phone) == ("answered", "09800000002", "09876543210")
     assert ended.kind == "agent_ended" and ended.event_key != answered.event_key
+
+    # The same agent rung twice in one call: two legs, two keys. A provider retry repeats the key.
+    first = exotel.parse("agent", {**popup, "EventType": "Terminal", "CurrentTime": "2026-12-07 10:00:05"})[0]
+    again = exotel.parse("agent", {**popup, "EventType": "Terminal", "CurrentTime": "2026-12-07 10:00:05"})[0]
+    second = exotel.parse("agent", {**popup, "EventType": "Terminal", "CurrentTime": "2026-12-07 10:01:10"})[0]
+    assert first.event_key == again.event_key != second.event_key
 
 
 def test_multipart_status_callbacks_are_refused_loudly(client, caplog):
@@ -274,27 +298,68 @@ def test_multipart_status_callbacks_are_refused_loudly(client, caplog):
     assert any("multipart" in r.getMessage() for r in caplog.records)
 
 
-def test_agent_legs_that_end_tell_missed_from_finished_and_from_a_colleague_answering(client):
+ARJUN_PHONE = "+919800000003"
+
+
+def _two_agents_available(client):
     book_online(client)
     aarti, arjun = staff_id("agent@mmpms.local"), staff_id("agent2@mmpms.local")
     for agent in (aarti, arjun):
         presence.connected(agent)
         presence.set_status(agent, "available")
+    return aarti, arjun
 
-    def leg(call_id, n, kind, phone):
-        call_event(client, "agent", id=f"{call_id}-{n}", call_id=call_id, kind=kind, agent_phone=phone)
 
+def _leg(client, call_id, n, kind, phone, at):
+    call_event(client, "agent", id=f"{call_id}-{n}", call_id=call_id, kind=kind, agent_phone=phone, at=at)
+
+
+def test_only_a_full_unanswered_ring_counts_as_a_missed_call(client):
+    aarti, arjun = _two_agents_available(client)
+    t = 1_000_000.0
     call_event(client, "incoming", call_id="c30", **{"from": PATIENT_PHONE, "ivr": "1"})
-    leg("c30", 1, "agent_ended", "+919800000003")  # Arjun's phone rang out with nobody on the call yet
+    _leg(client, "c30", 1, "agent_dialled", ARJUN_PHONE, t)
+    _leg(client, "c30", 2, "agent_ended", ARJUN_PHONE, t + 8)  # the caller hung up after 8 seconds
+    assert presence.get_status(arjun) == "available"
+
+    call_event(client, "incoming", call_id="c31", **{"from": PATIENT_PHONE, "ivr": "1"})
+    _leg(client, "c31", 1, "agent_dialled", ARJUN_PHONE, t + 100)
+    _leg(client, "c31", 2, "agent_ended", ARJUN_PHONE, t + 120)  # rang the full 20 seconds, unanswered
     assert presence.get_status(arjun) == "away"
 
+    # No Dial seen for the leg (lost or not yet handled): no evidence, so no miss.
     presence.set_status(arjun, "available")
-    call_event(client, "incoming", call_id="c31", **{"from": PATIENT_PHONE, "ivr": "1"})
-    leg("c31", 1, "answered", AGENT_PHONE)
-    leg("c31", 2, "agent_ended", "+919800000003")  # rung alongside Aarti, who answered first
+    _leg(client, "c31", 3, "agent_ended", ARJUN_PHONE, t + 140)
+    assert presence.get_status(arjun) == "available"
+
+
+def test_a_colleague_answering_first_is_not_a_miss_whatever_order_events_are_handled(client):
+    aarti, arjun = _two_agents_available(client)
+    t = 1_000_000.0
+    call_event(client, "incoming", call_id="c32", **{"from": PATIENT_PHONE, "ivr": "1"})
+    _leg(client, "c32", 1, "agent_dialled", AGENT_PHONE, t)
+    _leg(client, "c32", 2, "agent_dialled", ARJUN_PHONE, t)
+    # Aarti answers after 4 seconds; Arjun's ringing stops then. His Terminal is handled first.
+    _leg(client, "c32", 3, "agent_ended", ARJUN_PHONE, t + 4)
+    _leg(client, "c32", 4, "answered", AGENT_PHONE, t + 4)
     assert (presence.get_status(aarti), presence.get_status(arjun)) == ("busy", "available")
-    leg("c31", 3, "agent_ended", AGENT_PHONE)  # Aarti's leg ended: wrap-up, even without the end-of-call hook
+    _leg(client, "c32", 5, "agent_ended", AGENT_PHONE, t + 95)  # Aarti's leg ends: wrap-up
     assert presence.get_status(aarti) == "wrap_up"
+
+
+def test_without_answered_events_the_agent_who_talked_is_not_set_away(client):
+    aarti, _ = _two_agents_available(client)
+    t = 1_000_000.0
+    call_event(client, "incoming", call_id="c33", **{"from": PATIENT_PHONE, "ivr": "1"})
+    _leg(client, "c33", 1, "agent_dialled", AGENT_PHONE, t)
+    _leg(client, "c33", 2, "agent_ended", AGENT_PHONE, t + 185)  # far longer than a ring: she talked
+    assert presence.get_status(aarti) == "available"
+    # The Passthru after the Connect applet names who talked: she goes into wrap-up, and the call is hers.
+    call_event(client, "completed", call_id="c33", status="completed", duration=185, agent_phone=AGENT_PHONE)
+    assert presence.get_status(aarti) == "wrap_up"
+    with session_scope() as session:
+        call = session.scalars(select(Call).where(Call.provider_call_id == "c33")).one()
+        assert call.agent_staff_id == aarti and call.answered_at is not None
 
 
 def test_a_retried_older_availability_message_doesnt_switch_an_agent_back_on(client):
@@ -308,6 +373,47 @@ def test_a_retried_older_availability_message_doesnt_switch_an_agent_back_on(cli
     assert get_telephony().availability == {"agent-agent": False}  # type: ignore[attr-defined]
     dispatch({"type": "agent_availability", "staff_id": str(agent), "available": True})  # redelivered late
     assert get_telephony().availability == {"agent-agent": False}  # type: ignore[attr-defined]
+
+
+def test_one_agents_exotel_updates_never_overlap(client):
+    from mmpms.worker.handlers import dispatch
+
+    agent = staff_id("agent@mmpms.local")
+    presence.connected(agent)
+    presence.set_status(agent, "available")
+    get_queue().receive(max_messages=10)  # handled by hand below
+    held = presence.valkey().lock(f"presence:exotel-lock:{agent}", timeout=10)
+    assert held.acquire(blocking=False)  # another worker is mid-update for this agent
+    worker = threading.Thread(target=dispatch, args=({"type": "agent_availability", "staff_id": str(agent)},))
+    worker.start()
+    worker.join(timeout=0.5)
+    assert worker.is_alive() and get_telephony().availability == {}  # type: ignore[attr-defined]
+    held.release()
+    worker.join(timeout=10)
+    assert get_telephony().availability == {"agent-agent": True}  # type: ignore[attr-defined]
+
+
+def test_changing_an_agents_phone_or_exotel_user_updates_exotel_at_once(client):
+    agent = staff_id("agent@mmpms.local")
+    presence.connected(agent)
+    presence.set_status(agent, "available")
+    drain_queue()
+    exotel = get_telephony()
+    exotel.availability.clear()  # type: ignore[attr-defined]
+    admin = staff_headers(client, "ADMIN")
+
+    # A change that fails (unknown department) is rolled back and tells Exotel nothing.
+    refused = client.post(f"/api/admin/staff/{agent}", headers=admin,
+                          json={"phone": "+919811100000", "department_id": str(presence.uuid.uuid4())})
+    assert refused.status_code == 400 and get_queue().receive(max_messages=10) == []
+
+    assert client.post(f"/api/admin/staff/{agent}", headers=admin, json={"phone": "+919811100000"}).status_code == 200
+    drain_queue()
+    assert exotel.availability == {"agent-agent": True}  # type: ignore[attr-defined]
+    assert client.post(f"/api/admin/staff/{agent}", headers=admin,
+                       json={"telephony_agent_id": "exo-new"}).status_code == 200
+    drain_queue()
+    assert exotel.availability == {"agent-agent": False, "exo-new": True}  # type: ignore[attr-defined]
 
 
 # ------------------------------------------------------------------ click-to-call
@@ -384,8 +490,10 @@ def test_a_shared_phone_call_recording_needs_break_glass_for_a_restricted_patien
     assert grant.status_code == 201, grant.text
     assert client.post(f"/api/calls/{call.id}/recording", headers=supervisor).status_code == 200
     with session_scope() as session:
-        played = session.scalars(select(AuditLog).where(AuditLog.action == "recording.played")).one()
-        assert str(played.grant_id) == grant.json()["id"]
+        played = session.scalars(select(AuditLog).where(AuditLog.action == "recording.played")).all()
+        by_patient = {str(e.patient_id): e.grant_id for e in played}
+        assert len(by_patient) == 2  # in both patients' audit trails
+        assert str(by_patient[anu["id"]]) == grant.json()["id"]
 
 
 # ------------------------------------------------------------------ break-glass

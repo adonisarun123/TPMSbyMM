@@ -127,17 +127,19 @@ def play_recording(call_id: uuid.UUID, principal: StaffPrincipal = Depends(staff
             days = settings.agent_recording_days
             raise Forbidden(f"agents can play only their own calls from the last {days} days")
     if call.patient_id:
-        grant_id = access.require_access(db, principal, call.patient_id)
+        concerned = {call.patient_id: access.require_access(db, principal, call.patient_id)}
     else:
         # A call from a shared phone isn't linked to one patient, but may be about any of them.
         on_phone = list(db.scalars(select(PatientContact.patient_id)
                                    .where(PatientContact.contact_point_id == call.contact_point_id))
                         ) if call.contact_point_id else []
-        grant_id = access.require_access_to_all(db, principal, on_phone)
+        concerned = access.require_access_to_all(db, principal, on_phone)
 
-    # Logged before any link exists. If this write fails, no link is issued.
-    audit.record(db, Actor.staff(principal.id), "recording.played", entity_type="call", entity_id=call.id,
-                 patient_id=call.patient_id, grant_id=grant_id)
+    # Logged before any link exists, once per patient the call may concern (so each one's audit trail
+    # shows it), with the grant used for that patient. If this write fails, no link is issued.
+    for patient_id, grant_id in (concerned or {None: None}).items():
+        audit.record(db, Actor.staff(principal.id), "recording.played", entity_type="call", entity_id=call.id,
+                     patient_id=patient_id, grant_id=grant_id)
     db.flush()
     return PlaybackOut(url=get_recording_store().presigned_get(call.recording_key, settings.recording_url_seconds),
                        expires_in_seconds=settings.recording_url_seconds)

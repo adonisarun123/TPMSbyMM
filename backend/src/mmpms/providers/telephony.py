@@ -5,6 +5,7 @@ The platform only sees normalised CallEvents:
   answered      an agent picked up; drives the screen pop
   completed     the call ended; may carry a recording URL
   agent_missed  a call was offered to an agent who didn't answer
+  agent_dialled the provider started ringing one agent (Exotel's popup "Dial"); `at` is when
   agent_ended   the provider's call to one agent ended, answered or not (Exotel's popup "Terminal")
   keypress      the patient pressed a key in a reminder call (step says which menu)
 
@@ -22,13 +23,15 @@ from urllib.parse import quote
 
 import httpx
 
+from mmpms import timeutil
+
 log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
 class CallEvent:
     event_key: str
-    kind: str  # incoming | answered | completed | agent_missed | agent_ended | keypress
+    kind: str  # incoming | answered | completed | agent_missed | agent_dialled | agent_ended | keypress
     provider_call_id: str
     direction: str | None = None
     from_phone: str | None = None
@@ -39,6 +42,7 @@ class CallEvent:
     recording_url: str | None = None
     ivr_choice: str | None = None
     step: str | None = None  # keypress only: "menu" or "confirm_cancel"
+    at: float | None = None  # agent events: when we received it (unix seconds), to time each agent's ringing
 
 
 class TelephonyError(Exception):
@@ -118,14 +122,16 @@ class MockTelephony:
             direction=e.get("direction"), from_phone=e.get("from"), to_phone=e.get("to"),
             agent_phone=e.get("agent_phone"), status=e.get("status"), duration_seconds=e.get("duration"),
             recording_url=e.get("recording_url"), ivr_choice=e.get("ivr") or e.get("digits"), step=e.get("step"),
+            at=e.get("at"),
         ) for e in params.get("events", [])]
 
 
 # ------------------------------------------------------------------ Exotel
 EXOTEL_STATUS = {"completed": "completed", "no-answer": "no_answer", "busy": "busy", "failed": "failed",
                  "canceled": "cancelled", "cancelled": "cancelled"}
-# The Connect applet's popup URL reports each agent leg; only these two events matter to us.
-EXOTEL_AGENT_EVENTS = {"answered": "answered", "terminal": "agent_ended"}
+# The Connect applet's popup URL reports each agent leg. Dial and Terminal time each agent's ringing;
+# Answered drives the screen pop. Ringing (not always reported) adds nothing.
+EXOTEL_AGENT_EVENTS = {"dial": "agent_dialled", "answered": "answered", "terminal": "agent_ended"}
 _DIGITS = re.compile(r"\D")
 
 
@@ -198,7 +204,16 @@ class ExotelTelephony:
         """
         user_url = f"{self._users}/{quote(agent_id, safe='')}"
         response = self._http.get(user_url, params={"fields": "devices"}, auth=self._auth)
-        devices = [d for d in self._user_data(response, agent_id).get("devices") or [] if d.get("type") == "tel"]
+        every = self._user_data(response, agent_id).get("devices") or []
+        devices = [d for d in every if d.get("type") == "tel"]
+        softphones_on = [d for d in every if d.get("type") != "tel" and d.get("available")]
+        if softphones_on:
+            # Exotel's API can't switch a SIP softphone; while one is on it keeps ringing, and no
+            # other device can be switched on.
+            log.warning("EXOTEL_SOFTPHONE_ON agent=%s: switch it off in Exotel; the PMS can't", agent_id)
+            if available:
+                raise TelephonyError(f"Exotel user {agent_id} has a SIP softphone switched on; switch it off in "
+                                     "Exotel so the PMS can manage their phone")
         changes: list[tuple[dict[str, Any], bool]] = []
         if available:
             target = self._device_for(agent_id, devices, phone)
@@ -222,11 +237,15 @@ class ExotelTelephony:
         body = payload.get("response") if isinstance(payload, dict) else None
         if isinstance(body, list):  # the list endpoints wrap each record
             body = body[0] if body else None
-        if response.status_code >= 400 or not isinstance(body, dict):
+        # Exotel can report a failure inside an HTTP 200, in the envelope's status and code.
+        failed = isinstance(body, dict) and (str(body.get("status", "")).lower() == "failure"
+                                             or str(body.get("code", "200")).isdigit() and int(body["code"]) >= 400)
+        if response.status_code >= 400 or not isinstance(body, dict) or failed:
             error = (body or {}).get("error_data") if isinstance(body, dict) else None
             code = (error or {}).get("code") if isinstance(error, dict) else None
+            status = body.get("code") if failed and isinstance(body, dict) else response.status_code
             raise TelephonyError(f"Exotel refused the change for agent {agent_id} "
-                                 f"({response.status_code}{f', code {code}' if code else ''})")
+                                 f"({status}{f', code {code}' if code else ''})")
         return body.get("data") or {}
 
     @staticmethod
@@ -269,11 +288,16 @@ class ExotelTelephony:
             return []
         if stage == "agent":
             kind = EXOTEL_AGENT_EVENTS.get(str(params.get("EventType") or "").lower())
-            if kind is None:  # Dial and Ringing change nothing here
+            if kind is None:  # Ringing changes nothing here
                 return []
             agent = str(params.get("DialWhomNumber") or "")
-            return [CallEvent(event_key=f"agent:{sid}:{kind}:{agent}", kind=kind, provider_call_id=sid,
-                              from_phone=params.get("From") or params.get("CallFrom"), agent_phone=agent or None)]
+            now = timeutil.now().timestamp()
+            # The same agent can be rung more than once in one call, so the key names the moment too:
+            # Exotel's CurrentTime when it sends one (a retry repeats it), otherwise the second we got it.
+            moment = str(params.get("CurrentTime") or int(now))
+            return [CallEvent(event_key=f"agent:{sid}:{kind}:{agent}:{moment}", kind=kind, provider_call_id=sid,
+                              from_phone=params.get("From") or params.get("CallFrom"), agent_phone=agent or None,
+                              at=now)]
         raw_status = str(params.get("Status") or params.get("DialCallStatus") or "completed").lower()
         duration = params.get("DialCallDuration")
         if duration is None or duration == "":

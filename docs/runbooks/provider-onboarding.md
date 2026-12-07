@@ -51,9 +51,12 @@ and `MMPMS_EXOTEL_API_TOKEN`. Every webhook URL below ends with
    Connect applet's **Create popup** box, enter `https://<api host>/webhooks/telephony/agent`.
    Exotel calls it for each agent it rings (`EventType` Dial, Ringing, Answered, Terminal, with the
    agent's number in `DialWhomNumber`): Answered drives the screen pop; Terminal puts the agent
-   who took the call into wrap-up, and marks one whose phone rang out unanswered as away. **Ask
-   Exotel support to enable Answered and Terminal events for the account**: without them there is
-   no screen pop.
+   who took the call into wrap-up. An agent counts as having missed a call, and is set to away,
+   only when their phone rang for the applet's full ring time (Dial to Terminal) without being
+   answered: a shorter ring ended because a colleague answered or the caller hung up. Set
+   `MMPMS_AGENT_RING_SECONDS` to the applet's ring time per agent (default 20). **Ask Exotel
+   support to enable Answered and Terminal events for the account**: without Answered there is no
+   screen pop (the agent who talked is still found from the Passthru below, for wrap-up).
 5. Passthru straight after the Connect applet → `/webhooks/telephony/completed` (sends
    `DialCallStatus`, `DialCallDuration` and `RecordingUrl`). A Passthru after Connect runs when the
    conversation has ended, so it can't drive the screen pop.
@@ -75,7 +78,10 @@ Exotel's user list, or returned by the Users API). When an agent goes available 
 worker switches that phone on in Exotel (and their other phones off, since Exotel allows one on);
 away, offline or on a call switches it off. The Connect applet only rings phones that are on, so
 don't switch agents in the Exotel dashboard. SIP softphones can't be switched through Exotel's
-API; give agents a phone-number device. A failed switch is retried by the queue and logged.
+API; give agents a phone-number device. If a softphone is left on, the worker logs
+`EXOTEL_SOFTPHONE_ON` and can't switch the agent on until it is switched off in Exotel. Changing an
+agent's number or Exotel user ID in Staff updates Exotel at once (the old user is switched off). A
+failed switch is retried by the queue and logged.
 
 **Recordings:** set Exotel's recording retention to its minimum; the platform copies each
 recording into encrypted S3 straight after the call. Exotel has no per-call delete API.

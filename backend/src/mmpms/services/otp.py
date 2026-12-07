@@ -54,7 +54,8 @@ def request_code(session: Session, phone: str, purpose: str, ip: str | None, lan
     if today >= settings.otp_max_requests_per_day:
         # CloudWatch alarms on this phrase: someone may be guessing codes for this phone.
         log.warning("OTP_DAILY_LIMIT phone=%s", mask_phone(phone))
-        raise RateLimited("too many codes requested for this number today; try again tomorrow or call the hospital")
+        raise RateLimited("too many codes requested for this number in the last 24 hours; try again later or "
+                          "call the hospital")
     if ip:
         per_ip = session.scalar(select(func.count()).select_from(OtpChallenge).where(
             OtpChallenge.request_ip == ip, OtpChallenge.created_at > window_start))

@@ -39,8 +39,9 @@ aws ecr get-login-password --region ${region} | docker login --username AWS --pa
 # TLS: the server certificate and key, signed by this environment's database CA. The container sees
 # them at /var/lib/postgresql/data/tls; PostgreSQL refuses unencrypted connections from the VPC.
 mkdir -p /var/lib/pg/tls
-echo "$SECRETS" | jq -r .tls_cert > /var/lib/pg/tls/server.crt
-(umask 077 && echo "$SECRETS" | jq -r .tls_key > /var/lib/pg/tls/server.key)
+# jq -e fails on a missing field, so the bootstrap stops here instead of writing "null" as a certificate.
+echo "$SECRETS" | jq -re .tls_cert > /var/lib/pg/tls/server.crt
+(umask 077 && echo "$SECRETS" | jq -re .tls_key > /var/lib/pg/tls/server.key)
 chown -R 999:999 /var/lib/pg/tls
 chmod 600 /var/lib/pg/tls/server.key
 

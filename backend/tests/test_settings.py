@@ -32,6 +32,21 @@ def test_production_needs_a_verified_tls_database_connection():
     assert _production().database_url == TLS_URL
 
 
+def test_the_database_ca_is_written_to_a_private_file_per_process(monkeypatch):
+    from pathlib import Path
+
+    from mmpms import db
+
+    monkeypatch.setattr(db, "get_settings", lambda: Settings(database_ca_cert=CA))
+    first, second = db.connect_args()["sslrootcert"], db.connect_args()["sslrootcert"]
+    try:
+        assert first != second  # unpredictable names: nothing already in the temp folder is trusted
+        assert Path(first).read_text(encoding="ascii").strip() == CA
+    finally:
+        Path(first).unlink()
+        Path(second).unlink()
+
+
 def test_production_refuses_mock_providers_unless_allowed():
     with pytest.raises(ValidationError, match="mock providers"):
         _production(allow_mock_providers=False)  # SMS has only a mock until a gateway is chosen

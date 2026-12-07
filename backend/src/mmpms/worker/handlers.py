@@ -54,16 +54,22 @@ def dispatch(body: dict[str, Any]) -> None:
             log.info("tick: %s jobs, %s swept webhook events, presence %s", ran, swept, agents)
     elif kind == "agent_availability":
         staff_id = uuid.UUID(body["staff_id"])
-        with session_scope() as session:
-            staff = session.get(StaffUser, staff_id)
-            if staff is None:
-                return
-            agent_id, phone, active = staff.telephony_agent_id, staff.phone, staff.is_active
-        if agent_id:
-            # Exotel gets the status as it is now, not the one in the message: a retried, older message
-            # must not switch an agent back on after they went away.
-            available = active and presence.get_status(staff_id) == "available"
-            get_telephony().set_agent_available(agent_id, available, phone)
+        # One update per agent at a time, each reading the agent's status inside the lock: two workers
+        # handling a quick on-then-off can't finish in the wrong order, as the last to run reads the
+        # latest status. (Exotel gets the status as it is now, not the one in the message.)
+        with presence.valkey().lock(f"presence:exotel-lock:{staff_id}", timeout=90, blocking_timeout=60):
+            with session_scope() as session:
+                staff = session.get(StaffUser, staff_id)
+                if staff is None:
+                    return
+                agent_id, phone, active = staff.telephony_agent_id, staff.phone, staff.is_active
+            previous = body.get("previous_agent_id")
+            if previous and previous != agent_id:
+                # An admin changed the agent's Exotel user: the old one mustn't stay switched on.
+                get_telephony().set_agent_available(previous, False)
+            if agent_id:
+                available = active and presence.get_status(staff_id) == "available"
+                get_telephony().set_agent_available(agent_id, available, phone)
     elif kind == "webhook_event":
         messaging.process_event(int(body["id"]))
     elif kind == "audit_export":

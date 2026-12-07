@@ -59,6 +59,10 @@ class Settings(BaseSettings):
     exotel_caller_id: str = ""  # the hospital's ExoPhone
     exotel_reminder_flow_url: str = ""  # the Exotel flow that plays reminder calls
     voice_retry_minutes: int = 30  # one retry if a reminder call isn't answered
+    # How long Exotel's Connect applet rings each agent. A ring this long that nobody answers is a
+    # missed call and sets the agent to away; a shorter one ended because someone else answered or
+    # the caller hung up. Keep it equal to the applet's setting.
+    agent_ring_seconds: int = Field(default=20, ge=5, le=120)
     public_api_url: str = "http://localhost:8000"  # where providers send status callbacks
     # Recordings are only fetched from these URL prefixes (protects against SSRF).
     recording_url_prefixes: Annotated[list[str], NoDecode] = Field(

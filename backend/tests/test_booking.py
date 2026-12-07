@@ -80,7 +80,7 @@ def test_otp_requests_are_capped_per_day_and_raise_an_alarm(client, caplog):
         assert client.post("/public/otp", json={"phone": "+919876543210"}).status_code == 200, n
     timeutil.clock.advance(timedelta(minutes=11))
     refused = client.post("/public/otp", json={"phone": "+919876543210"})
-    assert refused.status_code == 429 and "today" in refused.json()["error"]["message"]
+    assert refused.status_code == 429 and "24 hours" in refused.json()["error"]["message"]
     assert any("OTP_DAILY_LIMIT" in r.getMessage() and "3210" in r.getMessage() and "98765" not in r.getMessage()
                for r in caplog.records)
     timeutil.clock.advance(timedelta(days=1))

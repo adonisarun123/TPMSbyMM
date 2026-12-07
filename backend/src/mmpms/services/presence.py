@@ -10,6 +10,7 @@ Keys:
   presence:wrap_up     zset   staff_id -> when wrap-up ends
   presence:started_at  string when this Valkey started tracking; after a restart the sweep waits
                               one heartbeat interval so agents can check in again first
+  presence:leg:<call>:<staff>  string when the provider started ringing that agent (kept an hour)
 Real-time events go out on the "agent-events" channel to every api task, which forwards them to the
 right WebSockets.
 """
@@ -32,6 +33,7 @@ STATUS = "presence:status"
 HEARTBEAT = "presence:heartbeat"
 WRAP_UP = "presence:wrap_up"
 STARTED = "presence:started_at"
+LEG = "presence:leg:"  # + provider call id + staff id -> when the provider started ringing them
 CHANNEL = "agent-events"
 STATUSES = ("available", "busy", "wrap_up", "away", "offline")
 AGENT_SETTABLE = ("available", "away")
@@ -103,6 +105,16 @@ def call_ended(staff_id: uuid.UUID) -> None:
     if get_status(staff_id) in ("busy", "available"):
         set_status(staff_id, "wrap_up")
         valkey().zadd(WRAP_UP, {str(staff_id): _now() + get_settings().wrap_up_seconds})
+
+
+def leg_dialled(provider_call_id: str, staff_id: uuid.UUID, at: float) -> None:
+    valkey().set(f"{LEG}{provider_call_id}:{staff_id}", at, ex=3600)
+
+
+def leg_ring_seconds(provider_call_id: str, staff_id: uuid.UUID, ended_at: float) -> float | None:
+    """How long the provider rang this agent before their leg ended; None if the start wasn't seen."""
+    started = valkey().getdel(f"{LEG}{provider_call_id}:{staff_id}")
+    return ended_at - float(started) if started else None
 
 
 def agent_missed(staff_id: uuid.UUID) -> None:

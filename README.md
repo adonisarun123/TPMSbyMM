@@ -197,6 +197,7 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 | Who can get a sign-in code | Indian mobile numbers only (stops SMS fraud to premium numbers abroad) | `is_indian_mobile` in `backend/src/mmpms/phone.py` |
 | Sign-in codes per phone | 3 in 10 minutes, 10 a day (the daily limit raises an alarm) | `MMPMS_OTP_MAX_REQUESTS_PER_10_MIN`, `MMPMS_OTP_MAX_REQUESTS_PER_DAY` |
 | Call answer target | 80% of inbound calls answered within 30 seconds | `MMPMS_CALL_ANSWER_SLA_TARGET`, `MMPMS_CALL_ANSWER_SLA_SECONDS` |
+| When an unanswered ring sets an agent to away | After the full ring time (match Exotel's Connect applet) | `MMPMS_AGENT_RING_SECONDS` (default 20) |
 | Callback target | Call-list tasks closed within 4 hours | `MMPMS_CALLBACK_SLA_HOURS` |
 | Data request reply target | 30 days (never over 90, the grievance limit in DPDP Rule 14(3)) | `MMPMS_DATA_REQUEST_DUE_DAYS` |
 | Who decides data requests (grievance officer) | The AUDITOR role | `HANDLE_DATA_REQUESTS` in `backend/src/mmpms/roles.py` |

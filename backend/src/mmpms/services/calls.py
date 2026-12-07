@@ -41,6 +41,10 @@ log = logging.getLogger(__name__)
 
 STAGE_STATUS = {"incoming": "ringing", "answered": "in_progress"}
 UNANSWERED = ("no_answer", "busy", "failed")
+# How far an agent's ring may fall short of, or run past, the full ring time and still count as a
+# miss: webhooks arrive a little after the event, and phones don't stop ringing to the second.
+RING_EARLY_SECONDS = 3
+RING_LATE_SECONDS = 10
 
 # Read out by Exotel's reminder flow. Only the hospital, date and time, in case someone else answers.
 REMINDER_SCRIPT = {
@@ -168,20 +172,31 @@ def apply_event(session: Session, event: CallEvent) -> str:
             presence.agent_missed(agent.id)
         return "agent missed"
 
+    if event.kind == "agent_dialled":
+        agent = _find_agent(session, event.agent_phone)
+        if agent and event.at:
+            presence.leg_dialled(event.provider_call_id, agent.id, event.at)
+        return "agent ringing"
+
     if event.kind == "agent_ended":
         # Exotel reports the end of every agent leg. The agent who took the call goes into wrap-up
-        # even if the end-of-call webhook never comes; one whose phone rang out while nobody had
-        # answered yet missed it. Agents whose ringing stopped because a colleague answered didn't.
+        # even if the end-of-call webhook never comes. A miss is judged from this agent's own leg,
+        # never from what other events say (they may be handled in any order, and the account may
+        # not send Answered events): only a ring that lasted the full ring time counts. A shorter
+        # one ended because a colleague answered or the caller hung up; a much longer one means
+        # the agent was talking.
         agent = _find_agent(session, event.agent_phone)
         if agent is None:
             return "agent leg ended (unknown agent)"
         if call.agent_staff_id == agent.id:
             presence.call_ended(agent.id)
             return "agent finished the call"
-        if call.answered_at is None:
+        rang = presence.leg_ring_seconds(event.provider_call_id, agent.id, event.at) if event.at else None
+        full_ring = get_settings().agent_ring_seconds
+        if rang is not None and full_ring - RING_EARLY_SECONDS <= rang <= full_ring + RING_LATE_SECONDS:
             presence.agent_missed(agent.id)
             return "agent missed"
-        return "another agent answered"
+        return "agent's ringing stopped"
 
     if event.kind == "keypress":
         return _reminder_keypress(session, call, event)
@@ -190,6 +205,14 @@ def apply_event(session: Session, event: CallEvent) -> str:
         call.status = event.status or "completed"
         call.ended_at = now
         call.duration_seconds = event.duration_seconds
+        if call.agent_staff_id is None and call.direction == "inbound" and call.status == "completed":
+            # Without Answered events, the Passthru after the Connect applet is the only word on who
+            # talked to the caller: DialCallStatus completed, with the agent in DialWhomNumber.
+            agent = _find_agent(session, event.agent_phone)
+            if agent:
+                call.agent_staff_id = agent.id
+                # DialCallDuration includes the ringing, so this is when the agent's phone was dialled.
+                call.answered_at = max(call.started_at, now - timedelta(seconds=event.duration_seconds or 0))
         if call.purpose == "reminder" and call.agent_staff_id is None:
             # A hang-up after the message counts as reached; only unanswered calls are retried.
             return after_unanswered_reminder(session, call) if call.status in UNANSWERED else "reminder call reached"
