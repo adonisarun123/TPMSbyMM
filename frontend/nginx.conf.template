@@ -9,7 +9,7 @@ map $host $app_root {
 # staff sign-in (Cognito) and, for call recordings, our S3 bucket. An injected script could not
 # send a token anywhere else.
 map $host $csp {
-    default "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' ${RECORDINGS_ORIGIN}; connect-src 'self' ${API_ORIGIN} ${API_WS_ORIGIN} ${COGNITO_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
+    default "default-src 'self'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; media-src 'self' ${RECORDINGS_ORIGIN}; connect-src 'self' ${API_ORIGIN} ${API_WS_ORIGIN} ${COGNITO_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 }
 
 server {

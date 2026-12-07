@@ -6,7 +6,7 @@ in Hyderabad (`ap-south-2`). The system flows are in [docs/Omnichannel-PMS-Syste
 
 ## What's built
 
-Four phases, each on its own branch built on the one before: `phase-1/foundation-booking`, `phase-2/telephony`, `phase-3/operations`, `phase-4/compliance-analytics`.
+Four phases, each on its own branch built on the one before: `phase-1/foundation-booking`, `phase-2/telephony`, `phase-3/operations`, `phase-4/compliance-analytics`. The last branch also carries the hardening after a security review.
 
 | Area | What's built |
 |---|---|
@@ -18,7 +18,7 @@ Four phases, each on its own branch built on the one before: `phase-1/foundation
 | Infrastructure | Terraform for VPC, NAT instances, ALB + WAF, ECS on EC2 (Graviton), self-hosted PostgreSQL 16 with Patroni and pgBackRest, SQS, EventBridge Scheduler, S3 with replication to Hyderabad, KMS, Secrets Manager, Cognito (TOTP MFA), CloudTrail and alarms. |
 | CI/CD | GitHub Actions: tests, builds and Terraform checks on every pull request; deploy to staging, then production after approval. |
 | **Phase 2** · Calls | Exotel adapter (and a mock): inbound calls matched to patients, a screen pop on the agent's screen when they pick up, click-to-call that rings the agent first and never shows the patient's number, missed-call handling. |
-| **Phase 2** · Presence | Agent console in the PMS (available, away, on a call, wrap-up) over a WebSocket with heartbeats; silent agents go offline within a minute; Exotel is told who is available; supervisors see a live board. Valkey carries presence and fans events out to every api task. |
+| **Phase 2** · Presence | Agent console in the PMS (available, away, on a call, wrap-up) over a WebSocket with heartbeats; silent agents go offline within a minute; each agent's phone is switched on or off in Exotel (Users API) as they go available or away, one update per agent at a time; an agent is set to away only after a full unanswered ring; supervisors see a live board. Valkey carries presence and fans events out to every api task. |
 | **Phase 2** · Recordings | Fetched only from the provider's known URLs (SSRF-safe), stored encrypted in S3 with a SHA-256, provider copy deleted where possible; playback through a 5-minute link that is logged before it's issued; agents hear only their own recent calls. |
 | **Phase 3** · Reminder calls | For patients who chose voice and don't use WhatsApp: Exotel calls and reads the hospital, date and time in their language; 1 confirms, 2 reaches an agent (with a screen pop), 3 then 3 again cancels; one retry after 30 minutes, then an SMS. |
 | **Phase 3** · Admin | Staff accounts created, edited, disabled (signed out everywhere at once) and authenticator resets, kept in step with Cognito; departments (with neutral public names for sensitive ones), doctors and weekly hours. |
@@ -30,6 +30,7 @@ Four phases, each on its own branch built on the one before: `phase-1/foundation
 | **Phase 4** · Sending by hand | From the patient record: an approved template the role may send, on the channels that phone agreed to, previewed, then sent and audited; no repeat to the same phone within 10 minutes. Front desk and supervisors tell everyone still to be seen in a doctor's session that the doctor is running late (own department only, once per 20 minutes per session). |
 | **Phase 4** · Follow-up | Patients agree separately, per channel, to one message 3 days after a visit (booking website, My bookings or staff). Sent at 11:00 IST only if the visit was marked attended and consent still holds; doctors can also send it by hand. |
 | **Phase 2** · Break-glass | Records of patients seen in sensitive departments are restricted (except to that department's doctors); opening one needs a reason and a fresh sign-in, lasts 30 minutes, alerts the privacy officer at once, tags every view in the audit log, and is reviewed by the auditor afterwards. |
+| **Hardening** | TLS between the app and PostgreSQL with a per-environment CA (`verify-full`; unencrypted connections refused); request logs without query strings; sign-in codes for Indian mobiles only, 10 a day per phone with an alarm; a Content-Security-Policy on both sites, with fonts served from the site (no Google requests); shared-phone call recordings need break-glass for any restricted patient on the phone; the privacy officer is alerted when an admin gives an account a sensitive department's records. |
 
 ## Repository layout
 
