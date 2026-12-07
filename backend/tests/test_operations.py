@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 
 from mmpms import timeutil
 from mmpms.db import session_scope
-from mmpms.models import Appointment, AuditLog, Call, CallTask, Patient, StaffUser
+from mmpms.models import Appointment, AuditLog, Call, CallTask, Department, Patient, StaffUser
 from mmpms.providers import get_sms, get_whatsapp
 from mmpms.providers.factory import get_telephony
 from mmpms.services.identity import get_identity
@@ -120,6 +120,39 @@ def test_admin_manages_staff_and_disabling_blocks_at_once(client):
     assert client.post(f"/api/admin/staff/{member['id']}/disable", headers=admin).json()["is_active"] is False
     assert client.get("/api/me", headers=nisha).status_code == 401
     assert client.post(f"/api/admin/staff/{member['id']}/reset-mfa", headers=admin).status_code == 204
+
+
+def test_giving_an_account_a_sensitive_departments_records_alerts_the_privacy_officer(client, caplog):
+    with session_scope() as session:
+        departments = {d.name: str(d.id) for d in session.scalars(select(Department))}
+    admin = staff_headers(client, "ADMIN")
+
+    def alerts():
+        return [r.getMessage() for r in caplog.records if "SENSITIVE_ACCESS_GRANTED" in r.getMessage()]
+
+    gp = client.post("/api/admin/staff", headers=admin, json={
+        "email": "gp@example.in", "full_name": "Dr. Gita", "role": "DOCTOR",
+        "department_id": departments["General Medicine"]}).json()
+    assert alerts() == []
+    client.post(f"/api/admin/staff/{gp['id']}", headers=admin, json={"department_id": departments["Psychiatry"]})
+    assert len(alerts()) == 1 and "Psychiatry" in alerts()[0]
+    client.post(f"/api/admin/staff/{gp['id']}", headers=admin, json={"full_name": "Dr. Gita Rao"})
+    assert len(alerts()) == 1  # no new access, no new alert
+
+    client.post(f"/api/admin/staff/{gp['id']}/disable", headers=admin)
+    client.post(f"/api/admin/staff/{gp['id']}/enable", headers=admin)  # their access comes back
+    assert len(alerts()) == 2
+    client.post("/api/admin/staff", headers=admin, json={
+        "email": "new.psych@example.in", "full_name": "Dr. Neel", "role": "DOCTOR",
+        "department_id": departments["Psychiatry"]})
+    assert len(alerts()) == 3
+
+    client.post(f"/api/admin/departments/{departments['Psychiatry']}", headers=admin, json={
+        "name": "Psychiatry", "public_name": "Psychiatry", "is_sensitive": False})
+    assert len(alerts()) == 4 and "no longer sensitive" in alerts()[-1]
+    with session_scope() as session:
+        assert len(session.scalars(select(AuditLog).where(
+            AuditLog.action == "staff.sensitive_access_granted")).all()) == 3
 
 
 def test_admins_cannot_lock_themselves_out_and_others_cannot_admin(client):

@@ -20,4 +20,5 @@ USER app
 EXPOSE 8000
 # No HEALTHCHECK here: the worker and migrations use this image too and serve no HTTP. The api's
 # check is set where the api runs (the ECS task definition and docker-compose.yml).
-CMD ["uvicorn", "mmpms.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "25"]
+# --no-access-log: the api logs each request itself, without the query string (tokens, phone numbers).
+CMD ["uvicorn", "mmpms.api.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "25", "--no-access-log"]

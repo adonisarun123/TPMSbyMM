@@ -8,17 +8,36 @@ It uses the same two-server connection string the app uses on AWS.
 import os
 import subprocess
 import sys
+import tempfile
 import time
 import uuid
 
 import psycopg
 
-HOSTS = "host=localhost,localhost port=5441,5442"
-APP = f"{HOSTS} dbname=mmpms user=mmpms_app password=local-app target_session_attrs=read-write connect_timeout=3"
-OWNER_URL = ("postgresql+psycopg://mmpms_owner:local-owner@/mmpms?host=localhost:5441&host=localhost:5442"
-             "&target_session_attrs=read-write")
-APP_URL = OWNER_URL.replace("mmpms_owner:local-owner", "mmpms_app:local-app")
 COMPOSE = ["docker", "compose", "-f", os.path.join(os.path.dirname(__file__), "docker-compose.yml")]
+
+
+def node_certificate(node: str) -> str:
+    return subprocess.run(COMPOSE + ["exec", "-T", node, "cat", "/var/lib/postgresql/data/tls/server.crt"],
+                          capture_output=True, text=True).stdout
+
+
+def ca_file(name: str, pem: str) -> str:
+    path = os.path.join(tempfile.gettempdir(), name)
+    with open(path, "w", encoding="ascii") as f:
+        f.write(pem)
+    return path.replace(os.sep, "/")  # libpq reads backslashes in a connection string as escapes
+
+
+# Each local node makes its own self-signed certificate, so the app trusts both (on AWS: one CA).
+CA_BUNDLE = node_certificate("pg0") + node_certificate("pg1")
+CA_FILE = ca_file("mmpms-local-cluster-ca.pem", CA_BUNDLE)
+HOSTS = "host=localhost,localhost port=5441,5442"
+APP = (f"{HOSTS} dbname=mmpms user=mmpms_app password=local-app target_session_attrs=read-write connect_timeout=3 "
+       f"sslmode=verify-full sslrootcert={CA_FILE}")
+OWNER_URL = ("postgresql+psycopg://mmpms_owner:local-owner@/mmpms?host=localhost:5441&host=localhost:5442"
+             "&target_session_attrs=read-write&sslmode=verify-full")
+APP_URL = OWNER_URL.replace("mmpms_owner:local-owner", "mmpms_app:local-app")
 results: list[tuple[bool, str]] = []
 
 
@@ -38,8 +57,28 @@ def leader() -> str:
 
 
 def run(cmd: list[str], env_url: str) -> subprocess.CompletedProcess[str]:
-    env = dict(os.environ, MMPMS_DATABASE_URL=env_url)
+    env = dict(os.environ, MMPMS_DATABASE_URL=env_url, MMPMS_DATABASE_CA_CERT=CA_BUNDLE)
     return subprocess.run(cmd, capture_output=True, text=True, env=env)
+
+
+# 0. TLS: the app's connections are encrypted and check the server's certificate; nothing else gets in.
+check("BEGIN CERTIFICATE" in CA_BUNDLE, "each node has a TLS certificate")
+with psycopg.connect(APP, autocommit=True) as conn:
+    tls = conn.execute("SELECT ssl, version FROM pg_stat_ssl WHERE pid = pg_backend_pid()").fetchone()
+check(bool(tls and tls[0]), f"the app's connection is TLS ({tls[1] if tls else 'none'}), certificate verified")
+for dsn, label in [
+    (f"{HOSTS} dbname=mmpms user=mmpms_app password=local-app sslmode=disable connect_timeout=3",
+     "an unencrypted connection is refused"),
+    ("host=localhost port=5442 dbname=mmpms user=mmpms_app password=local-app connect_timeout=3 "
+     f"sslmode=verify-full sslrootcert={ca_file('mmpms-pg0-only.pem', node_certificate('pg0'))}",
+     "a server whose certificate the app doesn't trust is refused"),
+]:
+    try:
+        psycopg.connect(dsn).close()
+        check(False, label)
+    except psycopg.OperationalError as exc:
+        reason = str(exc)
+        check("no encryption" in reason or "certificate verify failed" in reason, label)
 
 
 # 1. Schema and seed data, as the owner and the app role respectively.
@@ -104,7 +143,14 @@ for _ in range(40):
         break
 check(rejoined, f"{old_leader} rejoins as a replica")
 
-# 5. Backups and WAL archive exist.
+# 5. Replication between the nodes is encrypted too.
+streams = subprocess.run(COMPOSE + ["exec", "-T", "pg1" if old_leader == "pg0" else "pg0", "psql", "-U", "postgres",
+                                    "-tAc", "SELECT count(*) FILTER (WHERE s.ssl) || '/' || count(*) "
+                                    "FROM pg_stat_replication r JOIN pg_stat_ssl s USING (pid)"],
+                         capture_output=True, text=True).stdout.strip()
+check(streams == "1/1", f"replication to the replica is TLS ({streams} streams encrypted)")
+
+# 6. Backups and WAL archive exist.
 new_leader = "pg1" if old_leader == "pg0" else "pg0"
 info = subprocess.run(COMPOSE + ["exec", "-T", new_leader, "pgbackrest", "--stanza=main", "info"],
                       capture_output=True, text=True).stdout

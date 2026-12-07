@@ -39,7 +39,7 @@ def test_staff_send_an_approved_template_by_hand(client):
     keys = {t["key"]: t for t in options["templates"]}
     assert set(keys) == {"booking_confirmation", "appointment_reminder"}  # follow-ups are for doctors
     assert keys["appointment_reminder"]["needs_appointment"] and keys["appointment_reminder"]["channels"] == [
-        "sms", "whatsapp"]
+        "whatsapp", "sms"]
     assert options["contacts"][0]["consented"] == {"appointment_reminders": ["whatsapp", "sms"], "follow_up_care": []}
     assert [a["id"] for a in options["appointments"]] == [appointment_id]
 

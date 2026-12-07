@@ -83,8 +83,13 @@ resource "aws_cloudwatch_log_metric_filter" "webhook_gave_up" {
   }
 }
 
-resource "aws_cloudwatch_log_metric_filter" "break_glass" {
-  for_each       = { BreakGlassGrants = "BREAK_GLASS_ALERT", BreakGlassFrequentUse = "BREAK_GLASS_FREQUENT" }
+resource "aws_cloudwatch_log_metric_filter" "api_alerts" {
+  for_each = {
+    BreakGlassGrants       = "BREAK_GLASS_ALERT"
+    BreakGlassFrequentUse  = "BREAK_GLASS_FREQUENT"
+    SensitiveAccessGranted = "SENSITIVE_ACCESS_GRANTED"
+    OtpDailyLimit          = "OTP_DAILY_LIMIT"
+  }
   name           = "${var.name}-${each.key}"
   log_group_name = aws_cloudwatch_log_group.service["api"].name
   pattern        = "\"${each.value}\""
@@ -110,6 +115,24 @@ locals {
       description = "A staff member has used break-glass access more than 3 times in 7 days."
       namespace   = var.name
       metric      = "BreakGlassFrequentUse"
+      dimensions  = {}
+      statistic   = "Sum"
+      threshold   = 0
+      period      = 300
+    }
+    sensitive-access = {
+      description = "An admin gave a staff account a sensitive department's records (no break-glass needed), or made a department not sensitive. Check it was intended."
+      namespace   = var.name
+      metric      = "SensitiveAccessGranted"
+      dimensions  = {}
+      statistic   = "Sum"
+      threshold   = 0
+      period      = 60
+    }
+    otp-daily-limit = {
+      description = "A phone number reached the daily limit for sign-in codes; someone may be guessing codes for it."
+      namespace   = var.name
+      metric      = "OtpDailyLimit"
       dimensions  = {}
       statistic   = "Sum"
       threshold   = 0

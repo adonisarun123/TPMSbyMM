@@ -99,6 +99,8 @@ resource "aws_secretsmanager_secret_version" "db" {
     replication = random_password.db["replication"].result
     owner       = random_password.db["owner"].result
     app         = random_password.db["app"].result
+    tls_cert    = tls_locally_signed_cert.db_server.cert_pem
+    tls_key     = tls_private_key.db_server.private_key_pem
   })
 }
 

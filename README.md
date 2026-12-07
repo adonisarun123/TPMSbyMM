@@ -68,7 +68,7 @@ py -3.12 -m venv .venv
 copy .env.example .env
 .venv\Scripts\alembic upgrade head
 .venv\Scripts\python -m mmpms.seed
-.venv\Scripts\uvicorn mmpms.api.main:app --reload
+.venv\Scripts\uvicorn mmpms.api.main:app --reload --no-access-log
 ```
 
 In two more terminals, the worker and the local scheduler (EventBridge's stand-in):
@@ -151,6 +151,12 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.p
 4. Create staff in Cognito and add each to one group (ADMIN, SUPERVISOR, AGENT, FRONT_DESK,
    DOCTOR, AUDITOR); add a matching `staff_users` row with `external_sub` set to their Cognito `sub`.
 5. Set the GitHub environment variables listed at the top of `.github/workflows/deploy.yml`.
+   `AWS_DEPLOY_ROLE_ARN` is an IAM role you create for GitHub's OIDC provider
+   (`token.actions.githubusercontent.com`). Its trust policy must require `aud` =
+   `sts.amazonaws.com` and pin `sub` to this repository's two environments, for example
+   `repo:<org>/<repo>:environment:staging` and `repo:<org>/<repo>:environment:production`. Never
+   use a wildcard such as `repo:<org>/*`: anyone who can run a workflow in a matching repository or
+   branch could then deploy. Give production approval rules in GitHub's environment settings.
 6. When provider accounts exist, put their credentials into the `<name>/providers` secret and set
    `MMPMS_WHATSAPP_PROVIDER=meta`. Register every template with Meta and on DLT and replace the
    `DLT-PLACEHOLDER-*` IDs through PMS → Message templates; see
@@ -169,6 +175,10 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.p
 8. Give each agent a `phone` and their Exotel user ID (PMS Staff → Edit), and doctors in
    sensitive departments their `department_id`.
 
+The app reaches PostgreSQL over TLS only (`sslmode=verify-full`), trusting a private CA that
+Terraform makes for each environment; the database refuses unencrypted connections from the VPC.
+The server certificate lasts 5 years; `database.tf` says how to renew it.
+
 Before production holds real data: run a failover drill and a point-in-time restore in staging,
 set `prevent_destroy = true` on the database volumes, and remember that Object Lock is in
 COMPLIANCE mode in production, so retention can't be shortened once set.
@@ -184,6 +194,8 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 | Reminder call retry | One retry after 30 minutes, then SMS | `MMPMS_VOICE_RETRY_MINUTES` |
 | PMS idle sign-out | 15 minutes (10 for admins and auditors) | `IDLE_MINUTES` in `frontend/pms-web/src/App.tsx` |
 | Online bookings one phone may hold | 4 upcoming | `MMPMS_ONLINE_BOOKINGS_PER_PHONE` |
+| Who can get a sign-in code | Indian mobile numbers only (stops SMS fraud to premium numbers abroad) | `is_indian_mobile` in `backend/src/mmpms/phone.py` |
+| Sign-in codes per phone | 3 in 10 minutes, 10 a day (the daily limit raises an alarm) | `MMPMS_OTP_MAX_REQUESTS_PER_10_MIN`, `MMPMS_OTP_MAX_REQUESTS_PER_DAY` |
 | Call answer target | 80% of inbound calls answered within 30 seconds | `MMPMS_CALL_ANSWER_SLA_TARGET`, `MMPMS_CALL_ANSWER_SLA_SECONDS` |
 | Callback target | Call-list tasks closed within 4 hours | `MMPMS_CALLBACK_SLA_HOURS` |
 | Data request reply target | 30 days (never over 90, the grievance limit in DPDP Rule 14(3)) | `MMPMS_DATA_REQUEST_DUE_DAYS` |

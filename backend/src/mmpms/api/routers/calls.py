@@ -16,7 +16,7 @@ from mmpms.auth import StaffPrincipal
 from mmpms.config import get_settings
 from mmpms.errors import Conflict, Forbidden, NotFound
 from mmpms.infra import get_recording_store
-from mmpms.models import AccessGrant, Call, ContactPoint, Patient, StaffUser
+from mmpms.models import AccessGrant, Call, ContactPoint, Patient, PatientContact, StaffUser
 from mmpms.phone import mask_phone
 from mmpms.roles import (
     BREAK_GLASS,
@@ -126,7 +126,14 @@ def play_recording(call_id: uuid.UUID, principal: StaffPrincipal = Depends(staff
         if call.agent_staff_id != principal.id or not recent:
             days = settings.agent_recording_days
             raise Forbidden(f"agents can play only their own calls from the last {days} days")
-    grant_id = access.require_access(db, principal, call.patient_id) if call.patient_id else None
+    if call.patient_id:
+        grant_id = access.require_access(db, principal, call.patient_id)
+    else:
+        # A call from a shared phone isn't linked to one patient, but may be about any of them.
+        on_phone = list(db.scalars(select(PatientContact.patient_id)
+                                   .where(PatientContact.contact_point_id == call.contact_point_id))
+                        ) if call.contact_point_id else []
+        grant_id = access.require_access_to_all(db, principal, on_phone)
 
     # Logged before any link exists. If this write fails, no link is issued.
     audit.record(db, Actor.staff(principal.id), "recording.played", entity_type="call", entity_id=call.id,

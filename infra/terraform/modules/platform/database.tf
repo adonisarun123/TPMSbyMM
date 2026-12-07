@@ -16,8 +16,53 @@ locals {
   etcd_peers  = join(",", [for i in range(3) : "${local.db_names[i]}=http://${local.db_ips[i]}:2380"])
   db_hosts_qs = join("&", [for ip in slice(local.db_ips, 0, 2) : "host=${ip}:5432"])
 
-  database_url         = "postgresql+psycopg://mmpms_app:${random_password.db["app"].result}@/mmpms?${local.db_hosts_qs}&target_session_attrs=read-write&sslmode=prefer"
-  migrate_database_url = "postgresql+psycopg://mmpms_owner:${random_password.db["owner"].result}@/mmpms?${local.db_hosts_qs}&target_session_attrs=read-write&sslmode=prefer"
+  # verify-full: TLS, and the server must present a certificate from our CA for the address dialled.
+  database_url         = "postgresql+psycopg://mmpms_app:${random_password.db["app"].result}@/mmpms?${local.db_hosts_qs}&target_session_attrs=read-write&sslmode=verify-full"
+  migrate_database_url = "postgresql+psycopg://mmpms_owner:${random_password.db["owner"].result}@/mmpms?${local.db_hosts_qs}&target_session_attrs=read-write&sslmode=verify-full"
+}
+
+# ---------------------------------------------------------------- TLS between the app and PostgreSQL
+# A private CA for this environment signs one server certificate for both data nodes' addresses.
+# The app trusts only this CA (MMPMS_DATABASE_CA_CERT). The keys live in Terraform state, as the
+# database passwords already do. The server certificate lasts 5 years: to renew it, taint
+# tls_locally_signed_cert.db_server, apply, then rewrite /var/lib/pg/tls on each data node from the
+# database secret and run "patronictl reload".
+resource "tls_private_key" "db_ca" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_self_signed_cert" "db_ca" {
+  private_key_pem       = tls_private_key.db_ca.private_key_pem
+  is_ca_certificate     = true
+  validity_period_hours = 24 * 365 * 10
+  allowed_uses          = ["cert_signing", "crl_signing"]
+  subject {
+    common_name  = "${var.name} database CA"
+    organization = var.name
+  }
+}
+
+resource "tls_private_key" "db_server" {
+  algorithm   = "ECDSA"
+  ecdsa_curve = "P256"
+}
+
+resource "tls_cert_request" "db_server" {
+  private_key_pem = tls_private_key.db_server.private_key_pem
+  ip_addresses    = slice(local.db_ips, 0, 2)
+  subject {
+    common_name  = "${var.name}-db"
+    organization = var.name
+  }
+}
+
+resource "tls_locally_signed_cert" "db_server" {
+  cert_request_pem      = tls_cert_request.db_server.cert_request_pem
+  ca_private_key_pem    = tls_private_key.db_ca.private_key_pem
+  ca_cert_pem           = tls_self_signed_cert.db_ca.cert_pem
+  validity_period_hours = 24 * 365 * 5
+  allowed_uses          = ["digital_signature", "key_encipherment", "server_auth"]
 }
 
 resource "aws_security_group" "db" {

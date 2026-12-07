@@ -1,6 +1,7 @@
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import AsyncIterator
 
 from fastapi import FastAPI, Request
@@ -26,6 +27,9 @@ from mmpms.db import get_engine
 from mmpms.errors import DomainError
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
+# Our own request log replaces uvicorn's (run with --no-access-log): uvicorn logs the query string,
+# where Exotel puts our webhook token and patients' phone numbers.
+access_log = logging.getLogger("mmpms.access")
 
 
 def _client_ip(request: Request) -> str | None:
@@ -63,11 +67,18 @@ def create_app() -> FastAPI:
 
     @app.middleware("http")
     async def capture_request_info(request: Request, call_next):  # type: ignore[no-untyped-def]
-        token = request_info.set(RequestInfo(ip=_client_ip(request), user_agent=request.headers.get("user-agent")))
+        ip = _client_ip(request)
+        token = request_info.set(RequestInfo(ip=ip, user_agent=request.headers.get("user-agent")))
+        started = time.perf_counter()
+        status = 500
         try:
             response = await call_next(request)
+            status = response.status_code
         finally:
             request_info.reset(token)
+            # The path only: never the query string, which can carry tokens and phone numbers.
+            access_log.info('%s "%s %s" %s %.0fms', ip or "-", request.method, request.url.path, status,
+                            (time.perf_counter() - started) * 1000)
         response.headers["Cache-Control"] = "no-store"
         response.headers["X-Content-Type-Options"] = "nosniff"
         return response

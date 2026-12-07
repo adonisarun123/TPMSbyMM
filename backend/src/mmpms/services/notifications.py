@@ -145,6 +145,7 @@ def options(session: Session, principal: StaffPrincipal, patient_id: uuid.UUID) 
                                             "needs_appointment": False})
         if row.channel not in entry["channels"]:
             entry["channels"].append(row.channel)
+            entry["channels"].sort(key=CHANNELS.index)  # always WhatsApp first, whatever order rows come in
         entry["needs_appointment"] = entry["needs_appointment"] or _needs_appointment(template)
         if template.language == patient.preferred_language and template.description:
             entry["description"] = template.description

@@ -26,3 +26,13 @@ data breach under the DPDP Act.
 A second alarm ("break-glass-frequent") fires when one person uses break-glass more than 3 times
 in 7 days. Talk to their manager: it often means their normal access is wrong (for example a
 doctor who should be linked to the sensitive department in Staff → Edit).
+
+## Access given by an admin
+
+A doctor linked to a sensitive department opens that department's restricted records without
+break-glass, and admins set that link. So the "sensitive-access" alarm fires whenever an admin
+creates such a doctor account, moves a doctor into a sensitive department, re-enables one, or marks
+a sensitive department as not sensitive (which opens its records to every member of staff). Check
+each against a request from the department head: the audit log has
+`staff.sensitive_access_granted` (or `department.updated`) with the admin's name. If nobody asked
+for it, disable the account or undo the change, and treat it as an incident.

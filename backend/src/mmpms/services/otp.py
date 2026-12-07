@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import logging
 import secrets
 import uuid
 from dataclasses import dataclass
@@ -13,11 +14,13 @@ from sqlalchemy.orm import Session
 from mmpms import audit, timeutil
 from mmpms.audit import Actor
 from mmpms.config import get_settings
-from mmpms.errors import NotFound, RateLimited
+from mmpms.errors import BadRequest, NotFound, RateLimited
 from mmpms.models import OtpChallenge
-from mmpms.phone import mask_phone
+from mmpms.phone import is_indian_mobile, mask_phone
 from mmpms.providers import get_sms
 from mmpms.services.templates import find_template, render
+
+log = logging.getLogger(__name__)
 
 IP_LIMIT_PER_10_MIN = 10
 
@@ -39,11 +42,19 @@ def request_code(session: Session, phone: str, purpose: str, ip: str | None, lan
     settings = get_settings()
     now = timeutil.now()
     window_start = now - timedelta(minutes=10)
+    if not is_indian_mobile(phone):
+        raise BadRequest("codes can only be sent to an Indian mobile number")
 
     per_phone = session.scalar(select(func.count()).select_from(OtpChallenge).where(
         OtpChallenge.phone == phone, OtpChallenge.created_at > window_start))
     if per_phone >= settings.otp_max_requests_per_10_min:
         raise RateLimited("too many codes requested for this number; try again in 10 minutes")
+    today = session.scalar(select(func.count()).select_from(OtpChallenge).where(
+        OtpChallenge.phone == phone, OtpChallenge.created_at > now - timedelta(days=1)))
+    if today >= settings.otp_max_requests_per_day:
+        # CloudWatch alarms on this phrase: someone may be guessing codes for this phone.
+        log.warning("OTP_DAILY_LIMIT phone=%s", mask_phone(phone))
+        raise RateLimited("too many codes requested for this number today; try again tomorrow or call the hospital")
     if ip:
         per_ip = session.scalar(select(func.count()).select_from(OtpChallenge).where(
             OtpChallenge.request_ip == ip, OtpChallenge.created_at > window_start))

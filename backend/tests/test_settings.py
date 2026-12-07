@@ -4,12 +4,15 @@ from pydantic import ValidationError
 from mmpms.config import Settings
 
 STRONG = "x" * 40
+TLS_URL = "postgresql+psycopg://app:pw@/mmpms?host=10.0.1.10:5432&host=10.0.2.10:5432&sslmode=verify-full"
+CA = "-----BEGIN CERTIFICATE-----\nMIIB...\n-----END CERTIFICATE-----"
 
 
 def _production(**overrides):
     values = dict(env="production", auth_mode="cognito", app_secret=STRONG, whatsapp_webhook_secret=STRONG,
                   sms_webhook_secret=STRONG, meta_verify_token=STRONG, telephony_webhook_token=STRONG,
-                  whatsapp_provider="meta", telephony_provider="exotel", allow_mock_providers=True)
+                  whatsapp_provider="meta", telephony_provider="exotel", allow_mock_providers=True,
+                  database_url=TLS_URL, database_ca_cert=CA)
     values.update(overrides)
     return Settings(**values)
 
@@ -19,6 +22,14 @@ def test_public_placeholders_are_refused_outside_development():
         _production(whatsapp_webhook_secret="set-after-provider-signup")
     with pytest.raises(ValidationError, match="SMS_WEBHOOK_SECRET"):
         _production(sms_webhook_secret="short-secret")
+
+
+def test_production_needs_a_verified_tls_database_connection():
+    with pytest.raises(ValidationError, match="verify-full"):
+        _production(database_url=TLS_URL.replace("verify-full", "prefer"))
+    with pytest.raises(ValidationError, match="MMPMS_DATABASE_CA_CERT"):
+        _production(database_ca_cert="")
+    assert _production().database_url == TLS_URL
 
 
 def test_production_refuses_mock_providers_unless_allowed():

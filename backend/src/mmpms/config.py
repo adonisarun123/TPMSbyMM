@@ -16,6 +16,9 @@ class Settings(BaseSettings):
 
     env: Literal["dev", "test", "staging", "production"] = "dev"
     database_url: str = "postgresql+psycopg://mmpms:mmpms@localhost:55432/mmpms"
+    # The CA (PEM) that signed the database servers' certificate. Outside development the URL must
+    # say sslmode=verify-full, so the app only talks to our own servers, over TLS.
+    database_ca_cert: str = ""
 
     # Staff authentication
     auth_mode: Literal["dev", "cognito"] = "dev"
@@ -97,6 +100,7 @@ class Settings(BaseSettings):
     otp_ttl_minutes: int = 10
     otp_max_attempts: int = 5
     otp_max_requests_per_10_min: int = 3
+    otp_max_requests_per_day: int = 10  # per phone; caps guessing and texts to one phone
     booking_session_minutes: int = 20
 
     # Booking rules
@@ -141,6 +145,9 @@ class Settings(BaseSettings):
                     raise ValueError(f"MMPMS_{name.upper()} must be set to a real secret in {self.env}")
             if self.auth_mode != "cognito":
                 raise ValueError("staff sign-in must use Cognito outside development")
+            if "sslmode=verify-full" not in self.database_url or "BEGIN CERTIFICATE" not in self.database_ca_cert:
+                raise ValueError(f"the database connection must be TLS with sslmode=verify-full and "
+                                 f"MMPMS_DATABASE_CA_CERT set in {self.env}")
         if self.env == "production" and not self.allow_mock_providers:
             mocks = [name for name, value in (("WhatsApp", self.whatsapp_provider), ("SMS", self.sms_provider),
                                               ("telephony", self.telephony_provider)) if value == "mock"]

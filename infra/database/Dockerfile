@@ -3,7 +3,7 @@
 FROM postgres:16-bookworm
 
 RUN apt-get update \
- && apt-get install -y --no-install-recommends patroni pgbackrest python3-etcd ca-certificates curl \
+ && apt-get install -y --no-install-recommends patroni pgbackrest python3-etcd ca-certificates curl openssl \
  && rm -rf /var/lib/apt/lists/*
 
 COPY patroni-base.yml /etc/patroni/base.yml

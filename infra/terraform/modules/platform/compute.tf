@@ -194,6 +194,7 @@ locals {
     MMPMS_RECORDINGS_BUCKET    = aws_s3_bucket.data.bucket
     MMPMS_PUBLIC_API_URL       = "https://${var.domain.api}"
     MMPMS_CORS_ORIGINS         = "https://${var.domain.booking},https://${var.domain.pms}"
+    MMPMS_DATABASE_CA_CERT     = tls_self_signed_cert.db_ca.cert_pem # public: the app trusts only this CA
   }, var.app_settings)
 
   app_secret_keys = ["MMPMS_APP_SECRET", "MMPMS_DATABASE_URL", "MMPMS_VALKEY_URL", "MMPMS_TELEPHONY_WEBHOOK_TOKEN"]
@@ -314,6 +315,11 @@ resource "aws_ecs_task_definition" "web" {
     environment = [
       { name = "BOOKING_HOST", value = var.domain.booking },
       { name = "PMS_HOST", value = var.domain.pms },
+      # What the Content-Security-Policy lets the pages connect to.
+      { name = "API_ORIGIN", value = "https://${var.domain.api}" },
+      { name = "API_WS_ORIGIN", value = "wss://${var.domain.api}" },
+      { name = "COGNITO_ORIGIN", value = "https://${aws_cognito_user_pool_domain.staff.domain}.auth.${data.aws_region.current.name}.amazoncognito.com" },
+      { name = "RECORDINGS_ORIGIN", value = "https://${aws_s3_bucket.data.bucket}.s3.${data.aws_region.current.name}.amazonaws.com https://${aws_s3_bucket.data.bucket}.s3.amazonaws.com" },
     ]
     logConfiguration = { logDriver = "awslogs", options = {
       awslogs-group = aws_cloudwatch_log_group.service["web"].name, awslogs-region = data.aws_region.current.name, awslogs-stream-prefix = "web"

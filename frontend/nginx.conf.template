@@ -1,7 +1,15 @@
-# ${BOOKING_HOST} and ${PMS_HOST} are filled in from the container environment at start-up.
+# ${BOOKING_HOST}, ${PMS_HOST} and the *_ORIGIN values are filled in from the container environment
+# at start-up (the Dockerfile gives each a default, so none is ever left unfilled).
 map $host $app_root {
     ${PMS_HOST}  /usr/share/nginx/pms;
     default      /usr/share/nginx/booking;
+}
+
+# Content-Security-Policy: scripts only from this site, and the pages may only talk to our API, the
+# staff sign-in (Cognito) and, for call recordings, our S3 bucket. An injected script could not
+# send a token anywhere else.
+map $host $csp {
+    default "default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; media-src 'self' ${RECORDINGS_ORIGIN}; connect-src 'self' ${API_ORIGIN} ${API_WS_ORIGIN} ${COGNITO_ORIGIN}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'";
 }
 
 server {

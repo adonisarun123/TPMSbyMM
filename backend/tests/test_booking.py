@@ -1,7 +1,12 @@
+from datetime import timedelta
+
+import pytest
 from sqlalchemy import func, select
 
+from mmpms import timeutil
 from mmpms.db import session_scope
 from mmpms.models import Appointment, ConsentEvent, Department, OtpChallenge, Patient, PatientContact, ScheduledJob
+from mmpms.providers import get_sms
 from tests.conftest import IST
 from tests.helpers import TUESDAY, book_online, doctor_id, slot, verify_phone
 
@@ -66,6 +71,27 @@ def test_otp_requests_are_rate_limited_per_number(client):
     for _ in range(3):
         assert client.post("/public/otp", json={"phone": "+919876543210"}).status_code == 200
     assert client.post("/public/otp", json={"phone": "+919876543210"}).status_code == 429
+
+
+def test_otp_requests_are_capped_per_day_and_raise_an_alarm(client, caplog):
+    for n in range(10):
+        if n and n % 3 == 0:
+            timeutil.clock.advance(timedelta(minutes=11))
+        assert client.post("/public/otp", json={"phone": "+919876543210"}).status_code == 200, n
+    timeutil.clock.advance(timedelta(minutes=11))
+    refused = client.post("/public/otp", json={"phone": "+919876543210"})
+    assert refused.status_code == 429 and "today" in refused.json()["error"]["message"]
+    assert any("OTP_DAILY_LIMIT" in r.getMessage() and "3210" in r.getMessage() and "98765" not in r.getMessage()
+               for r in caplog.records)
+    timeutil.clock.advance(timedelta(days=1))
+    assert client.post("/public/otp", json={"phone": "+919876543210"}).status_code == 200
+
+
+@pytest.mark.parametrize("phone", ["+447911123456", "+2348031234567", "+911123456789"])  # UK, Nigeria, Delhi landline
+def test_codes_go_only_to_indian_mobile_numbers(client, phone):
+    response = client.post("/public/otp", json={"phone": phone})
+    assert response.status_code == 400 and "Indian mobile" in response.json()["error"]["message"]
+    assert get_sms().sent == []  # type: ignore[attr-defined]
 
 
 def test_shared_phone_keeps_patients_separate(client):

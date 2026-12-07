@@ -42,14 +42,20 @@ postgresql:
       username: replicator
   create_replica_methods:
     - basebackup
+  # Over the network only TLS connections are accepted (hostssl); there is no plain "host" line
+  # for the VPC, so an unencrypted connection is refused.
   pg_hba:
     - local all all trust
     - host all all 127.0.0.1/32 scram-sha-256
     - host all all ::1/128 scram-sha-256
-    - host replication replicator 10.0.0.0/8 scram-sha-256
-    - host all all 10.0.0.0/8 scram-sha-256
+    - hostssl replication replicator 10.0.0.0/8 scram-sha-256
+    - hostssl all all 10.0.0.0/8 scram-sha-256
   parameters:
     unix_socket_directories: /var/run/postgresql
+    ssl: "on"
+    ssl_cert_file: /var/lib/postgresql/data/tls/server.crt
+    ssl_key_file: /var/lib/postgresql/data/tls/server.key
+    ssl_min_protocol_version: TLSv1.2
 
 restapi:
   listen: 0.0.0.0:8008

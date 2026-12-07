@@ -51,6 +51,26 @@ def _department_or_none(session: Session, department_id: uuid.UUID | None) -> uu
     return department_id
 
 
+def _sensitive_access(session: Session, member: StaffUser) -> Department | None:
+    """The sensitive department whose restricted records this account opens without break-glass."""
+    if member.role != Role.DOCTOR or not member.department_id or not member.is_active:
+        return None
+    department = session.get(Department, member.department_id)
+    return department if department is not None and department.is_sensitive else None
+
+
+def _alert_if_granted(session: Session, admin: StaffPrincipal, member: StaffUser, before: Department | None) -> None:
+    """An admin who creates or moves a doctor into a sensitive department gives that account every
+    restricted record there, with no break-glass. Nothing stops it, so the privacy officer hears at once."""
+    after = _sensitive_access(session, member)
+    if after is None or (before is not None and before.id == after.id):
+        return
+    # CloudWatch alerts the privacy officer on this phrase, as it does for break-glass.
+    log.warning("SENSITIVE_ACCESS_GRANTED staff=%s department=%s by=%s", member.id, after.name, admin.id)
+    audit.record(session, Actor.staff(admin.id), "staff.sensitive_access_granted", entity_type="staff",
+                 entity_id=member.id, details={"department": after.name})
+
+
 def _go_offline(staff_id: uuid.UUID) -> None:
     try:
         if presence.get_status(staff_id) != "offline":
@@ -77,6 +97,7 @@ def create_staff(session: Session, admin: StaffPrincipal, *, email: str, full_na
     session.flush()
     audit.record(session, Actor.staff(admin.id), "staff.created", entity_type="staff", entity_id=member.id,
                  details={"role": role})
+    _alert_if_granted(session, admin, member, None)
     return member
 
 
@@ -84,6 +105,7 @@ def update_staff(session: Session, admin: StaffPrincipal, staff_id: uuid.UUID, *
                  role: str | None = None, phone: str | None = None, department_id: uuid.UUID | None = None,
                  telephony_agent_id: str | None = None) -> StaffUser:
     member = _staff(session, staff_id)
+    before = _sensitive_access(session, member)
     changes: dict[str, object] = {}
     if full_name is not None and full_name.strip() != member.full_name:
         member.full_name = changes["full_name"] = full_name.strip()
@@ -109,6 +131,7 @@ def update_staff(session: Session, admin: StaffPrincipal, staff_id: uuid.UUID, *
     if changes:
         audit.record(session, Actor.staff(admin.id), "staff.updated", entity_type="staff", entity_id=member.id,
                      details=changes)
+        _alert_if_granted(session, admin, member, before)
     return member
 
 
@@ -118,6 +141,7 @@ def set_active(session: Session, admin: StaffPrincipal, staff_id: uuid.UUID, act
         raise BadRequest("you can't disable your own account")
     if member.is_active == active:
         return member
+    before = _sensitive_access(session, member)
     member.is_active = active
     if active:
         get_identity().enable(member.email)
@@ -127,6 +151,7 @@ def set_active(session: Session, admin: StaffPrincipal, staff_id: uuid.UUID, act
         _go_offline(member.id)
     audit.record(session, Actor.staff(admin.id), "staff.enabled" if active else "staff.disabled",
                  entity_type="staff", entity_id=member.id)
+    _alert_if_granted(session, admin, member, before)
     return member
 
 
@@ -153,6 +178,9 @@ def save_department(session: Session, admin: StaffPrincipal, department_id: uuid
         dept = session.get(Department, department_id, with_for_update=True)
         if dept is None:
             raise NotFound("department not found")
+        if dept.is_sensitive and not is_sensitive:
+            # Every restricted record of this department opens to all staff from now on.
+            log.warning("SENSITIVE_ACCESS_GRANTED department=%s is no longer sensitive by=%s", dept.name, admin.id)
         dept.name, dept.public_name = name, public_name
         dept.is_sensitive, dept.is_bookable_online = is_sensitive, is_bookable_online
         action = "department.updated"

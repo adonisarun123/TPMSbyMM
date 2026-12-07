@@ -135,6 +135,17 @@ def test_answered_event_matches_the_agent_by_provider_agent_id(client):
     assert presence.get_status(agent) == "busy"
 
 
+def test_the_request_log_leaves_out_tokens_and_phone_numbers(client, caplog):
+    caplog.set_level("INFO", logger="mmpms.access")
+    # Exotel's Passthru sends everything in the query string, our token included.
+    response = client.get("/webhooks/telephony/incoming",
+                          params={"token": TOKEN, "CallSid": "c50", "CallFrom": "09876543210"})
+    assert response.status_code == 200
+    lines = [r.getMessage() for r in caplog.records if r.name == "mmpms.access"]
+    assert any('"GET /webhooks/telephony/incoming" 200' in line for line in lines), lines
+    assert not any(TOKEN in line or "9876543210" in line or "c50" in line for line in lines)
+
+
 def test_telephony_webhooks_need_the_token_and_are_stored_once(client):
     body = {"events": [{"id": "x1", "kind": "incoming", "call_id": "c2", "from": PATIENT_PHONE}]}
     assert client.post("/webhooks/telephony/incoming", json=body).status_code == 401
@@ -355,6 +366,26 @@ def test_agents_hear_only_their_own_recent_calls(client):
     timeutil.clock.advance(timedelta(days=8))
     assert client.post(f"/api/calls/{call.id}/recording",
                        headers=staff_headers(client, "AGENT")).status_code == 403
+
+
+def test_a_shared_phone_call_recording_needs_break_glass_for_a_restricted_patient_on_it(client):
+    book_online(client, at=slot(10))  # Ravi, General Medicine
+    book_online(client, name="Anu Kumar", dob="2016-06-01", booking_for="child", doctor="Dr. Sameer Joshi",
+                at=slot(11))  # Anu, Psychiatry, on the same phone
+    call = inbound_call(client)
+    assert call.patient_id is None  # two patients on the phone: the call isn't linked to either
+    supervisor = staff_headers(client, "SUPERVISOR")
+    denied = client.post(f"/api/calls/{call.id}/recording", headers=supervisor)
+    assert denied.status_code == 403 and denied.json()["error"]["code"] == "restricted_record"
+
+    anu = next(p for p in client.get("/api/patients", params={"q": "Anu"}, headers=supervisor).json())
+    grant = client.post(f"/api/patients/{anu['id']}/break-glass", headers=supervisor,
+                        json={"reason_code": "patient_on_line", "reason_text": "Mother asked about the call"})
+    assert grant.status_code == 201, grant.text
+    assert client.post(f"/api/calls/{call.id}/recording", headers=supervisor).status_code == 200
+    with session_scope() as session:
+        played = session.scalars(select(AuditLog).where(AuditLog.action == "recording.played")).one()
+        assert str(played.grant_id) == grant.json()["id"]
 
 
 # ------------------------------------------------------------------ break-glass

@@ -14,6 +14,8 @@ COPY pms-web pms-web
 RUN cd booking-web && npm run build && cd ../pms-web && npm run build
 
 FROM nginxinc/nginx-unprivileged:1.27-alpine
+# Origins for the Content-Security-Policy; the ECS task sets the real ones.
+ENV API_ORIGIN="" API_WS_ORIGIN="" COGNITO_ORIGIN="" RECORDINGS_ORIGIN=""
 COPY nginx.conf.template /etc/nginx/templates/default.conf.template
 COPY security-headers.conf /etc/nginx/snippets/security-headers.conf
 COPY --from=build /src/booking-web/dist /usr/share/nginx/booking
