@@ -54,7 +54,13 @@ means stopping further use rather than deleting everything:
    Withdraw). Reminders and messages stop before the next send.
 2. Cancel future appointments only if the patient asked for that too.
 3. If the record is a duplicate, have a supervisor merge it into the one kept.
-4. In the resolution, list what was stopped and what is kept, and for how long.
+4. In the resolution, list what was stopped and what is kept, and for how long:
+   - deleted automatically: sign-in code records and raw provider messages after 30 days, call
+     recordings after 180 days (the settings table in the README has the current values);
+   - kept: the patient record, appointments, messages, consent history and the audit log, which
+     the hospital must keep (medical records rules; the audit log for at least 180 days under
+     CERT-In, locked for `audit_retention_days`);
+   - database backups hold everything for 35 days in Mumbai and 60 days in Hyderabad, then go.
 
 Deleting rows by hand is not supported: appointments, consent history and the audit log are
 linked, and the audit log and consent history can't be changed.

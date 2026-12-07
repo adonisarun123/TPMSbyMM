@@ -76,6 +76,17 @@ variable "audit_retention_days" {
   }
 }
 
+variable "recording_retention_days" {
+  description = "How long call recordings are kept, here and in Hyderabad. The app marks the calls expired on the same day."
+  type        = number
+  default     = 180
+  validation {
+    # Grievances must be answered within 90 days (DPDP Rules), so the recording outlives that.
+    condition     = var.recording_retention_days > 90
+    error_message = "Keep recordings for more than 90 days, the grievance deadline."
+  }
+}
+
 variable "log_retention_days" {
   type    = number
   default = 180

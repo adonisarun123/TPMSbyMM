@@ -30,7 +30,7 @@ Four phases, each on its own branch built on the one before: `phase-1/foundation
 | **Phase 4** · Sending by hand | From the patient record: an approved template the role may send, on the channels that phone agreed to, previewed, then sent and audited; no repeat to the same phone within 10 minutes. Front desk and supervisors tell everyone still to be seen in a doctor's session that the doctor is running late (own department only, once per 20 minutes per session). |
 | **Phase 4** · Follow-up | Patients agree separately, per channel, to one message 3 days after a visit (booking website, My bookings or staff). Sent at 11:00 IST only if the visit was marked attended and consent still holds; doctors can also send it by hand. |
 | **Phase 2** · Break-glass | Records of patients seen in sensitive departments are restricted (except to that department's doctors); opening one needs a reason and a fresh sign-in, lasts 30 minutes, alerts the privacy officer at once, tags every view in the audit log, and is reviewed by the auditor afterwards. |
-| **Hardening** | TLS between the app and PostgreSQL with a per-environment CA (`verify-full`; unencrypted connections refused); request logs without query strings; sign-in codes for Indian mobiles only, 10 a day per phone with an alarm; a Content-Security-Policy on both sites, with fonts served from the site (no Google requests); shared-phone call recordings need break-glass for any restricted patient on the phone; the privacy officer is alerted when an admin gives an account a sensitive department's records. |
+| **Hardening** | TLS between the app and PostgreSQL with a per-environment CA (`verify-full`; unencrypted connections refused); request logs without query strings; sign-in codes for Indian mobiles only, 10 a day per phone with an alarm; a Content-Security-Policy on both sites, with fonts served from the site (no Google requests); shared-phone call recordings need break-glass for any restricted patient on the phone; the privacy officer is alerted when an admin gives an account a sensitive department's records; a daily retention job deletes sign-in code records and raw provider webhooks after 30 days and expires call recordings after 180 days (S3 deletes the audio in Mumbai and Hyderabad), and old backups no longer pile up in Hyderabad. |
 
 ## Repository layout
 
@@ -191,6 +191,10 @@ COMPLIANCE mode in production, so retention can't be shortened once set.
 |---|---|---|
 | Message sending hours | 09:00–20:00 IST | `MMPMS_SEND_WINDOW_START`, `MMPMS_SEND_WINDOW_END` |
 | Audit log retention | 365 days (minimum 180 for CERT-In) | `audit_retention_days` in Terraform |
+| Call recording retention | 180 days, then deleted in Mumbai and Hyderabad (over 90: grievances must be answered within 90 days) | `recording_retention_days` in Terraform (sets the app's `MMPMS_RECORDING_RETENTION_DAYS` too) |
+| Sign-in code records (phone, IP) | Deleted after 30 days | `MMPMS_OTP_RETENTION_DAYS` |
+| Raw provider webhooks (phone numbers, patients' WhatsApp text) | Deleted 30 days after they're handled | `MMPMS_WEBHOOK_RETENTION_DAYS` |
+| Database backups in Hyderabad | Deleted after 60 days (Mumbai keeps 35 days of restore points) | `backups-retention` rule in `storage.tf` |
 | Who may play call recordings | Supervisors: all; agents: their own calls for 7 days | `PLAY_RECORDINGS` in `backend/src/mmpms/roles.py`, `MMPMS_AGENT_RECORDING_DAYS` |
 | Which records need break-glass | Patients seen in a sensitive department | `backend/src/mmpms/services/access.py` |
 | Reminder call retry | One retry after 30 minutes, then SMS | `MMPMS_VOICE_RETRY_MINUTES` |

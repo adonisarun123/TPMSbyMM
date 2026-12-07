@@ -12,7 +12,7 @@ from mmpms.db import session_scope
 from mmpms.infra import get_audit_store
 from mmpms.models import StaffUser, WebhookEvent
 from mmpms.providers.factory import get_telephony
-from mmpms.services import audit_export, calls, data_requests, messaging, presence, reminders
+from mmpms.services import audit_export, calls, data_requests, messaging, presence, reminders, retention
 
 log = logging.getLogger(__name__)
 SWEEP_AFTER = timedelta(minutes=2)
@@ -84,6 +84,9 @@ def dispatch(body: dict[str, Any]) -> None:
             # CloudWatch has a metric filter and alarm on this exact phrase.
             for problem in report.problems:
                 log.error("AUDIT_CHAIN_PROBLEM %s", problem)
+    elif kind == "retention":
+        with session_scope() as session:
+            retention.run(session)
     elif kind == "data_requests_due":
         with session_scope() as session:
             late = data_requests.overdue(session)

@@ -95,14 +95,25 @@ resource "aws_s3_bucket_policy" "tls_only" {
 resource "aws_s3_bucket_lifecycle_configuration" "data" {
   bucket = aws_s3_bucket.data.id
   rule {
-    id     = "recordings-to-instant-retrieval"
+    id     = "recordings-retention"
     status = "Enabled"
     filter {
       prefix = "recordings/"
     }
-    transition {
-      days          = 90
-      storage_class = "GLACIER_IR" # cheaper, still plays instantly
+    # Cheaper and still plays instantly; only worth it for recordings kept 90 more days (its minimum).
+    dynamic "transition" {
+      for_each = var.recording_retention_days >= 180 ? [90] : []
+      content {
+        days          = transition.value
+        storage_class = "GLACIER_IR"
+      }
+    }
+    # Deleted after the retention period (the bucket is versioned: the old version goes a day later).
+    expiration {
+      days = var.recording_retention_days
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1
     }
   }
   rule {
@@ -138,6 +149,43 @@ resource "aws_s3_bucket_versioning" "dr" {
   bucket   = each.value.id
   versioning_configuration {
     status = "Enabled"
+  }
+}
+
+# Deletions don't replicate (delete-marker replication is off, so a mistake here can't erase the
+# copies), so the Hyderabad bucket expires old objects itself. Without this, every database backup
+# pgBackRest expires in Mumbai after 35 days, and every expired recording, would stay here forever.
+resource "aws_s3_bucket_lifecycle_configuration" "dr_data" {
+  provider   = aws.dr
+  bucket     = aws_s3_bucket.dr["data"].id
+  depends_on = [aws_s3_bucket_versioning.dr]
+  rule {
+    id     = "recordings-retention"
+    status = "Enabled"
+    filter {
+      prefix = "recordings/"
+    }
+    expiration {
+      days = var.recording_retention_days
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 1
+    }
+  }
+  rule {
+    # Restores need the last 35 days: a weekly full backup up to 42 days old plus later WAL. 60 days
+    # leaves a margin; files pgBackRest rewrites (backup.info) are always recent.
+    id     = "backups-retention"
+    status = "Enabled"
+    filter {
+      prefix = "pgbackrest/"
+    }
+    expiration {
+      days = 60
+    }
+    noncurrent_version_expiration {
+      noncurrent_days = 7
+    }
   }
 }
 

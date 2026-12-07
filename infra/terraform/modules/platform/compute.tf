@@ -182,19 +182,20 @@ locals {
   aws_kms_key.data.arn, aws_kms_key.audit.arn]
 
   app_environment = merge({
-    MMPMS_ENV                  = var.environment
-    MMPMS_AUTH_MODE            = "cognito"
-    MMPMS_COGNITO_REGION       = data.aws_region.current.name
-    MMPMS_COGNITO_USER_POOL_ID = aws_cognito_user_pool.staff.id
-    MMPMS_COGNITO_CLIENT_ID    = aws_cognito_user_pool_client.pms.id
-    MMPMS_QUEUE_BACKEND        = "aws"
-    MMPMS_JOBS_QUEUE_URL       = aws_sqs_queue.jobs.url
-    MMPMS_AWS_REGION           = data.aws_region.current.name
-    MMPMS_AUDIT_BUCKET         = local.audit_bucket_name
-    MMPMS_RECORDINGS_BUCKET    = aws_s3_bucket.data.bucket
-    MMPMS_PUBLIC_API_URL       = "https://${var.domain.api}"
-    MMPMS_CORS_ORIGINS         = "https://${var.domain.booking},https://${var.domain.pms}"
-    MMPMS_DATABASE_CA_CERT     = tls_self_signed_cert.db_ca.cert_pem # public: the app trusts only this CA
+    MMPMS_ENV                      = var.environment
+    MMPMS_AUTH_MODE                = "cognito"
+    MMPMS_COGNITO_REGION           = data.aws_region.current.name
+    MMPMS_COGNITO_USER_POOL_ID     = aws_cognito_user_pool.staff.id
+    MMPMS_COGNITO_CLIENT_ID        = aws_cognito_user_pool_client.pms.id
+    MMPMS_QUEUE_BACKEND            = "aws"
+    MMPMS_JOBS_QUEUE_URL           = aws_sqs_queue.jobs.url
+    MMPMS_AWS_REGION               = data.aws_region.current.name
+    MMPMS_AUDIT_BUCKET             = local.audit_bucket_name
+    MMPMS_RECORDINGS_BUCKET        = aws_s3_bucket.data.bucket
+    MMPMS_PUBLIC_API_URL           = "https://${var.domain.api}"
+    MMPMS_CORS_ORIGINS             = "https://${var.domain.booking},https://${var.domain.pms}"
+    MMPMS_DATABASE_CA_CERT         = tls_self_signed_cert.db_ca.cert_pem    # public: the app trusts only this CA
+    MMPMS_RECORDING_RETENTION_DAYS = tostring(var.recording_retention_days) # S3 deletes the audio on the same day
   }, var.app_settings)
 
   app_secret_keys = ["MMPMS_APP_SECRET", "MMPMS_DATABASE_URL", "MMPMS_VALKEY_URL", "MMPMS_TELEPHONY_WEBHOOK_TOKEN"]

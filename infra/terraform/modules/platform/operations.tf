@@ -25,6 +25,7 @@ resource "aws_scheduler_schedule" "jobs" {
     audit_export      = "rate(5 minutes)"
     audit_verify      = "cron(0 2 * * ? *)"  # daily, 07:30 IST
     data_requests_due = "cron(30 3 * * ? *)" # daily, 09:00 IST
+    retention         = "cron(0 21 * * ? *)" # daily, 02:30 IST
   }
   name = "${var.name}-${replace(each.key, "_", "-")}"
   flexible_time_window {

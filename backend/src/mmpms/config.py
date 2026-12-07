@@ -123,6 +123,13 @@ class Settings(BaseSettings):
     data_request_open_limit: int = 5  # open requests one phone may have at once
     data_access_download_days: int = 30  # how long a patient can view their data after release
 
+    # Retention (services/retention.py, daily). Sign-in codes must outlive the 24-hour rate limit.
+    otp_retention_days: int = Field(default=30, ge=2, le=365)
+    webhook_retention_days: int = Field(default=30, ge=7, le=365)
+    # Grievances must be answered within 90 days, so a call's recording outlives that. Must match
+    # recording_retention_days in Terraform, where S3 deletes the audio itself.
+    recording_retention_days: int = Field(default=180, ge=91, le=3650)
+
     cors_origins: Annotated[list[str], NoDecode] = Field(default_factory=lambda: ["http://localhost:5173", "http://localhost:5174"])
 
     @field_validator("cors_origins", "reminder_offsets_hours", "recording_url_prefixes", mode="before")
