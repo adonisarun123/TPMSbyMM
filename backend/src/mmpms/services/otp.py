@@ -14,10 +14,10 @@ from sqlalchemy.orm import Session
 from mmpms import audit, timeutil
 from mmpms.audit import Actor
 from mmpms.config import get_settings
-from mmpms.errors import BadRequest, NotFound, RateLimited
+from mmpms.errors import BadRequest, NotFound, RateLimited, Unavailable
 from mmpms.models import OtpChallenge
 from mmpms.phone import is_indian_mobile, mask_phone
-from mmpms.providers import get_sms
+from mmpms.providers import ProviderError, get_sms
 from mmpms.services.templates import find_template, render
 
 log = logging.getLogger(__name__)
@@ -72,7 +72,12 @@ def request_code(session: Session, phone: str, purpose: str, ip: str | None, lan
     template = find_template(session, "otp", "sms", language)
     rendered = render(template, {"code": code, "hospital_name": settings.hospital_name,
                                  "minutes": str(settings.otp_ttl_minutes)})
-    get_sms().send(phone, template.provider_template_id, rendered.text)
+    try:
+        get_sms().send(phone, template.provider_template_id, rendered.text, urgent=True)
+    except ProviderError as exc:
+        # Nothing is saved: the request is undone, so it doesn't count against the number's limits.
+        log.warning("sign-in code not sent to %s (%s)", mask_phone(phone), exc.code)
+        raise Unavailable("we couldn't send a code just now; try again in a minute or call the hospital") from exc
     audit.record(session, Actor("patient", None), "otp.requested", entity_type="otp_challenge",
                  entity_id=challenge.id, details={"phone": mask_phone(phone), "purpose": purpose})
     return challenge, code

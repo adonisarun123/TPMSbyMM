@@ -21,6 +21,7 @@ dependencies = [
   "phonenumbers>=8.13",
   "redis>=5.0",  # Valkey speaks the same protocol
   "email-validator>=2.1",
+  "python-multipart>=0.0.34",  # form bodies (Exotel's SMS delivery reports)
 ]
 
 [project.optional-dependencies]

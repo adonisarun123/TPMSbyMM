@@ -41,7 +41,9 @@ class Settings(BaseSettings):
     # Providers
     whatsapp_provider: Literal["mock", "meta"] = "mock"
     allow_mock_providers: bool = False  # production refuses mock providers unless this is set
-    sms_provider: Literal["mock"] = "mock"
+    sms_provider: Literal["mock", "exotel"] = "mock"  # exotel: the same account as calls (MMPMS_EXOTEL_*)
+    exotel_sms_sender: str = ""  # the hospital's DLT header (sender ID), e.g. CTYHSP
+    sms_dlt_entity_id: str = ""  # the hospital's DLT principal entity ID
     whatsapp_webhook_secret: str = "dev-whatsapp-webhook-secret"  # noqa: S105 - development default, refused in production
     sms_webhook_secret: str = "dev-sms-webhook-secret"  # noqa: S105 - development default, refused in production
     meta_phone_number_id: str = ""
@@ -149,6 +151,8 @@ class Settings(BaseSettings):
                     raise ValueError(f"MMPMS_{name.upper()} must be set to a real secret in {self.env}")
             if self.auth_mode != "cognito":
                 raise ValueError("staff sign-in must use Cognito outside development")
+            if self.sms_provider == "exotel" and not (self.exotel_sms_sender and self.sms_dlt_entity_id):
+                raise ValueError("SMS through Exotel needs MMPMS_EXOTEL_SMS_SENDER and MMPMS_SMS_DLT_ENTITY_ID")
             if "sslmode=verify-full" not in self.database_url or "BEGIN CERTIFICATE" not in self.database_ca_cert:
                 raise ValueError(f"the database connection must be TLS with sslmode=verify-full and "
                                  f"MMPMS_DATABASE_CA_CERT set in {self.env}")

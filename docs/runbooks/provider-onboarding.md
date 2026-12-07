@@ -27,10 +27,24 @@ start with a known placeholder or a short secret, and production refuses mock pr
 1. Register the hospital as a Principal Entity on a DLT platform and register a sender header.
 2. Register the SMS templates from `seed.py` (variables become `{#var#}`), as Service-Implicit.
    Whitelist any URLs used in messages.
-3. Replace the `DLT-PLACEHOLDER-*` IDs in `message_templates` with the issued template IDs.
-4. Choose a gateway linked to the hospital's DLT entity, write its adapter beside
-   `providers/mock.py` (send, delivery-report signature check and parsing), and set the webhook
-   secret in `MMPMS_SMS_WEBHOOK_SECRET`.
+3. Replace the `DLT-PLACEHOLDER-*` IDs through PMS → Message templates (see
+   [message-templates.md](message-templates.md)).
+4. Send through Exotel, the same account as calls: in Exotel's dashboard, add the hospital's DLT
+   entity ID and sender header under SMS settings, and the templates if Exotel asks for them. Then
+   set `MMPMS_SMS_PROVIDER=exotel`, `MMPMS_EXOTEL_SMS_SENDER` (the header, e.g. `CTYHSP`) and
+   `MMPMS_SMS_DLT_ENTITY_ID`; the API key and token are the Exotel ones. Each SMS carries its
+   template's DLT ID, and asks Exotel to report delivery to
+   `https://<api host>/webhooks/sms?token=<MMPMS_SMS_WEBHOOK_SECRET>` (Exotel doesn't sign
+   reports, so the token is the check). Sign-in codes are sent at high priority.
+5. Before go-live, send one of each template to a test phone and check the PMS timeline:
+   - the text arrives exactly as registered (a mismatch shows as `FAILED_DLT_TEMPLATE`);
+   - which statuses Exotel reports. The PMS reads `delivered` as delivered and treats `failed`,
+     `failed-dnd` and `expired` as failures (a reminder that fails puts the patient on the call
+     list). It leaves `sent` as sent, because Exotel's documentation doesn't say whether that means
+     delivered. If the account only ever reports `sent`, SMS delivery rates in Reports will read
+     low; tell the developers and they can map `sent` to delivered.
+   To use another gateway instead, write its adapter beside `providers/exotel_sms.py` (send,
+   delivery-report check and parsing) and choose it in `providers/factory.py`.
 
 ## Exotel (calls)
 

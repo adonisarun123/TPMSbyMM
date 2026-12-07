@@ -66,8 +66,21 @@ def whatsapp_verify(request: Request) -> str:
 
 @router.post("/sms")
 async def sms(request: Request) -> dict[str, int]:
+    """Delivery reports. The mock signs a JSON body; Exotel sends a form with a token in the URL."""
     provider = get_sms()
-    return await _receive(request, provider.name, provider.verify_signature, provider.parse_webhook)
+    body = await request.body()
+    if not provider.verify_signature(body, request.headers, request.query_params):
+        log.warning("rejected %s webhook with a bad signature", provider.name)
+        raise Unauthorized("bad signature")
+    if request.headers.get("content-type", "").startswith("application/json"):
+        try:
+            payload = json.loads(body)
+        except ValueError as exc:
+            raise BadRequest("body is not JSON") from exc
+    else:
+        payload = {k: v for k, v in (await request.form()).items() if isinstance(v, str)}
+    stored = await run_in_threadpool(store_and_queue, provider.name, provider.parse_webhook(payload))
+    return {"stored": stored}
 
 
 # ------------------------------------------------------------------ telephony

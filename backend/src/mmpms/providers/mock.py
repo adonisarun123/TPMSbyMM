@@ -106,13 +106,15 @@ class MockSms:
         self.secret = webhook_secret
         self.sent: list[SentRecord] = []
 
-    def send(self, to: str, dlt_template_id: str, text: str) -> SendResult:
-        record = SentRecord(f"mock-sms-{uuid.uuid4()}", to, "sms", {"dlt_template_id": dlt_template_id, "text": text})
+    def send(self, to: str, dlt_template_id: str, text: str, urgent: bool = False) -> SendResult:
+        record = SentRecord(f"mock-sms-{uuid.uuid4()}", to, "sms",
+                            {"dlt_template_id": dlt_template_id, "text": text, "urgent": urgent})
         self.sent.append(record)
         log.info("MOCK SMS %s to %s", dlt_template_id, to[-4:])
         return SendResult(record.provider_message_id)
 
-    def verify_signature(self, body: bytes, headers: Mapping[str, str]) -> bool:
+    def verify_signature(self, body: bytes, headers: Mapping[str, str],
+                         query: Mapping[str, str] | None = None) -> bool:
         return _verify(self.secret, body, headers)
 
     def parse_webhook(self, payload: dict[str, Any]) -> list[ProviderEvent]:

@@ -12,7 +12,7 @@ Four phases, each on its own branch built on the one before: `phase-1/foundation
 |---|---|
 | Booking website | Department → doctor → slot → phone OTP → patient details and per-channel consent; "My bookings" to cancel and turn reminders on or off. English and Hindi. |
 | PMS for staff | Appointments by day (confirm, cancel, reschedule), patient search, patient record with consent and timeline, staff booking, call list, WhatsApp inbox with 24-hour reply window, audit log viewer, staff list. Role-based menus. |
-| Messaging | Booking confirmation and reminders (24 h and 2 h, pulled into 09:00–20:00 IST), WhatsApp first with SMS fallback after 15 minutes, button replies (confirm, reschedule), STOP/START, delivery statuses that only move forward, call list when nobody can be reached. |
+| Messaging | Booking confirmation and reminders (24 h and 2 h, pulled into 09:00–20:00 IST), WhatsApp first with SMS fallback after 15 minutes (SMS through Exotel on DLT templates, with delivery reports), button replies (confirm, reschedule), STOP/START, delivery statuses that only move forward, call list when nobody can be reached. |
 | Consent | Append-only consent events per phone, channel and purpose; guardian consent for children; withdrawal from the website, WhatsApp or staff. |
 | Audit | Every change and every view of patient data is logged in the same transaction; the log can't be edited; batches are sealed every 5 minutes into S3 Object Lock with a hash chain, and checked daily. |
 | Infrastructure | Terraform for VPC, NAT instances, ALB + WAF, ECS on EC2 (Graviton), self-hosted PostgreSQL 16 with Patroni and pgBackRest, SQS, EventBridge Scheduler, S3 with replication to Hyderabad, KMS, Secrets Manager, Cognito (TOTP MFA), CloudTrail and alarms. |
@@ -38,7 +38,7 @@ Four phases, each on its own branch built on the one before: `phase-1/foundation
 backend/            Python 3.12 · FastAPI api, SQS worker, Alembic migrations, tests
   src/mmpms/api/        HTTP routes: /public (booking site), /api (PMS), /webhooks, /dev
   src/mmpms/services/   booking, OTP, consent, reminders, messaging, audit export
-  src/mmpms/providers/  WhatsApp and SMS adapters (mock + Meta WhatsApp Cloud API)
+  src/mmpms/providers/  WhatsApp, SMS and call adapters (mocks, Meta WhatsApp Cloud API, Exotel)
   migrations/sql/       the schema, as plain SQL
 frontend/
   booking-web/      patient booking website (React + Vite)
@@ -159,7 +159,8 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.p
    use a wildcard such as `repo:<org>/*`: anyone who can run a workflow in a matching repository or
    branch could then deploy. Give production approval rules in GitHub's environment settings.
 6. When provider accounts exist, put their credentials into the `<name>/providers` secret and set
-   `MMPMS_WHATSAPP_PROVIDER=meta`. Register every template with Meta and on DLT and replace the
+   `MMPMS_WHATSAPP_PROVIDER=meta` and `MMPMS_SMS_PROVIDER=exotel` (with `MMPMS_EXOTEL_SMS_SENDER`
+   and `MMPMS_SMS_DLT_ENTITY_ID`). Register every template with Meta and on DLT and replace the
    `DLT-PLACEHOLDER-*` IDs through PMS → Message templates; see
    [docs/runbooks/message-templates.md](docs/runbooks/message-templates.md).
 7. Exotel, WhatsApp and DLT: follow [docs/runbooks/provider-onboarding.md](docs/runbooks/provider-onboarding.md).
