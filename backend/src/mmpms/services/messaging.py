@@ -6,6 +6,7 @@ The api only verifies, stores each event once (webhook_events) and queues it. Th
 import dataclasses
 import logging
 import uuid
+from datetime import timedelta
 from typing import Any
 
 from sqlalchemy import select, update
@@ -22,6 +23,9 @@ from mmpms.services import booking, calls, consent, reminders
 
 log = logging.getLogger(__name__)
 MAX_EVENT_ATTEMPTS = 5  # after this the sweep leaves a failing event alone and an alarm fires
+# A report can arrive before the transaction that saved its message commits. Until it's this old,
+# a report for a message we can't find is left for the sweep to try again, not dropped.
+WAIT_FOR_MESSAGE = timedelta(minutes=5)
 
 STATUS_RANK = {"queued": 0, "sent": 1, "delivered": 2, "read": 3}
 FAILURES = ("failed", "undelivered")
@@ -81,7 +85,9 @@ def process_event(event_id: int) -> None:
             kind = data.pop("kind")
             channel = "sms" if row.provider.endswith("sms") else "whatsapp"
             if kind == "status":
-                apply_status(session, channel, StatusEvent(**data))
+                outcome = apply_status(session, channel, StatusEvent(**data))
+                if outcome == "unknown message" and row.received_at > timeutil.now() - WAIT_FOR_MESSAGE:
+                    return  # unprocessed and without an error: the sweep tries again in a minute or two
             elif kind == "call":
                 calls.process_event(session, data["event"])
             else:

@@ -13,6 +13,7 @@ expired are failures. Confirm the statuses with a test SMS before go-live.
 
 import hmac
 import logging
+import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
@@ -22,6 +23,13 @@ import httpx
 from mmpms.providers.base import ProviderError, ProviderEvent, SendResult, StatusEvent
 
 log = logging.getLogger(__name__)
+
+_DIGIT_RUN = re.compile(r"\d{5,}")
+
+
+def _mask_digits(text: str) -> str:
+    return _DIGIT_RUN.sub(lambda m: "•" * (len(m.group()) - 4) + m.group()[-4:], text)
+
 
 EXOTEL_SMS_STATUS = {"delivered": "delivered", "failed": "failed", "failed-dnd": "failed", "failed_dnd": "failed",
                      "expired": "undelivered"}
@@ -57,9 +65,10 @@ class ExotelSms:
         if response.status_code >= 400 or not isinstance(message, dict) or not message.get("Sid"):
             error = payload.get("RestException") if isinstance(payload, dict) else None
             reason = error.get("Message") if isinstance(error, dict) else None
-            # The text and the number are never logged; Exotel's reason and our template ID are enough.
+            # The text and the number are never logged: Exotel's reason can quote the number, so any run of
+            # digits in it is masked like a phone number (last four shown).
             log.warning("Exotel refused an SMS on template %s (%s): %s", dlt_template_id, response.status_code,
-                        reason or "no reason given")
+                        _mask_digits(str(reason))[:200] if reason else "no reason given")
             status = response.status_code
             raise ProviderError(f"Exotel refused the SMS ({status})", code=f"exotel_{status}")
         return SendResult(str(message["Sid"]))

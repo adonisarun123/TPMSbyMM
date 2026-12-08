@@ -70,4 +70,4 @@ def test_recordings_past_retention_are_marked_expired_and_no_longer_offered(clie
     supervisor = staff_headers(client, "SUPERVISOR")
     assert client.post(f"/api/calls/{call.id}/recording", headers=supervisor).status_code == 404
     patient_calls = client.get(f"/api/patients/{call.patient_id}/calls", headers=supervisor).json()
-    assert patient_calls[0]["has_recording"] is False
+    assert patient_calls[0]["has_recording"] is False and patient_calls[0]["recording_expired"] is True

@@ -47,6 +47,7 @@ export type PatientSummary = {
 export type CallRow = {
   id: string; direction: string; status: string; started_at: string; answered_at: string | null; ended_at: string | null;
   duration_seconds: number | null; phone_masked: string | null; agent_name: string | null; has_recording: boolean;
+  recording_expired: boolean;
 };
 export type Grant = {
   id: string; staff_id: string; staff_name: string; patient_id: string; patient_mrn: string; reason_code: string;

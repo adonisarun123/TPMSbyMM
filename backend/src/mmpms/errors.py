@@ -41,11 +41,6 @@ class RateLimited(DomainError):
     code = "rate_limited"
 
 
-class Unavailable(DomainError):
-    status_code = 503
-    code = "unavailable"
-
-
 class UnsupportedMediaType(DomainError):
     status_code = 415
     code = "unsupported_media_type"

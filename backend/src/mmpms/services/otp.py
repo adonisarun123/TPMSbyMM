@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from mmpms import audit, timeutil
 from mmpms.audit import Actor
 from mmpms.config import get_settings
-from mmpms.errors import BadRequest, NotFound, RateLimited, Unavailable
+from mmpms.errors import BadRequest, NotFound, RateLimited
 from mmpms.models import OtpChallenge
 from mmpms.phone import is_indian_mobile, mask_phone
 from mmpms.providers import ProviderError, get_sms
@@ -38,7 +38,13 @@ def _hash(challenge_id: uuid.UUID, code: str) -> str:
 
 
 def request_code(session: Session, phone: str, purpose: str, ip: str | None, language: str = "en") -> tuple[
-        OtpChallenge, str]:
+        OtpChallenge, str | None]:
+    """A new code, sent by SMS. Returns the code, or None if the SMS gateway refused or timed out.
+
+    A failed send still keeps its (unusable) challenge, so it counts against the number's and the
+    address's limits: a send that timed out may still have reached the phone, and a slow gateway
+    must not let anyone send codes without limit. The caller commits, then reports the failure.
+    """
     settings = get_settings()
     now = timeutil.now()
     window_start = now - timedelta(minutes=10)
@@ -75,9 +81,11 @@ def request_code(session: Session, phone: str, purpose: str, ip: str | None, lan
     try:
         get_sms().send(phone, template.provider_template_id, rendered.text, urgent=True)
     except ProviderError as exc:
-        # Nothing is saved: the request is undone, so it doesn't count against the number's limits.
         log.warning("sign-in code not sent to %s (%s)", mask_phone(phone), exc.code)
-        raise Unavailable("we couldn't send a code just now; try again in a minute or call the hospital") from exc
+        challenge.expires_at = now  # can't be used, but still counts
+        audit.record(session, Actor("patient", None), "otp.send_failed", entity_type="otp_challenge",
+                     entity_id=challenge.id, details={"phone": mask_phone(phone), "error": exc.code})
+        return challenge, None
     audit.record(session, Actor("patient", None), "otp.requested", entity_type="otp_challenge",
                  entity_id=challenge.id, details={"phone": mask_phone(phone), "purpose": purpose})
     return challenge, code

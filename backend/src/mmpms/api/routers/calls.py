@@ -43,6 +43,7 @@ class CallOut(BaseModel):
     phone_masked: str | None
     agent_name: str | None
     has_recording: bool
+    recording_expired: bool  # deleted under the retention rule, not never recorded
 
 
 class StartCallIn(BaseModel):
@@ -92,7 +93,8 @@ def _call_out(db: Session, call: Call) -> CallOut:
     return CallOut(id=call.id, direction=call.direction, status=call.status, started_at=call.started_at,
                    answered_at=call.answered_at, ended_at=call.ended_at, duration_seconds=call.duration_seconds,
                    phone_masked=mask_phone(contact.value) if contact else None,
-                   agent_name=agent.full_name if agent else None, has_recording=call.recording_status == "stored")
+                   agent_name=agent.full_name if agent else None, has_recording=call.recording_status == "stored",
+                   recording_expired=call.recording_status == "expired")
 
 
 # ------------------------------------------------------------------ calls

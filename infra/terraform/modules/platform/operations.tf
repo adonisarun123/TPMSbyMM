@@ -84,6 +84,37 @@ resource "aws_cloudwatch_log_metric_filter" "webhook_gave_up" {
   }
 }
 
+# Nightly database backups (backup-if-primary.sh) report into the database log group.
+resource "aws_cloudwatch_log_metric_filter" "backups" {
+  for_each       = { BackupsOk = "BACKUP_OK", BackupsFailed = "BACKUP_FAILED" }
+  name           = "${var.name}-${each.key}"
+  log_group_name = aws_cloudwatch_log_group.service["database"].name
+  pattern        = "\"${each.value}\""
+  metric_transformation {
+    name          = each.key
+    namespace     = var.name
+    value         = "1"
+    default_value = "0"
+  }
+}
+
+# No successful backup for 26 hours: every hourly period in that span had none (missing counts).
+resource "aws_cloudwatch_metric_alarm" "backup_missing" {
+  alarm_name          = "${var.name}-backup-missing"
+  alarm_description   = "No successful database backup in 26 hours. Check mmpms-backup.service on the primary database node; the Hyderabad copy expires old backups by age."
+  namespace           = var.name
+  metric_name         = "BackupsOk"
+  statistic           = "Sum"
+  period              = 3600
+  evaluation_periods  = 26
+  datapoints_to_alarm = 26
+  threshold           = 1
+  comparison_operator = "LessThanThreshold"
+  treat_missing_data  = "breaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+  ok_actions          = [aws_sns_topic.alerts.arn]
+}
+
 resource "aws_cloudwatch_log_metric_filter" "api_alerts" {
   for_each = {
     BreakGlassGrants       = "BREAK_GLASS_ALERT"
@@ -134,6 +165,15 @@ locals {
       description = "A phone number reached the daily limit for sign-in codes; someone may be guessing codes for it."
       namespace   = var.name
       metric      = "OtpDailyLimit"
+      dimensions  = {}
+      statistic   = "Sum"
+      threshold   = 0
+      period      = 300
+    }
+    backup-failed = {
+      description = "Last night's database backup failed. Check mmpms-backup.service and the database log group."
+      namespace   = var.name
+      metric      = "BackupsFailed"
       dimensions  = {}
       statistic   = "Sum"
       threshold   = 0

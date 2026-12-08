@@ -70,12 +70,17 @@ def slots(doctor_id: uuid.UUID, day: date, db: Session = DbSession) -> list[Slot
 
 
 @router.post("/otp", response_model=OtpRequestOut)
-def request_otp(body: OtpRequestIn, db: Session = DbSession) -> OtpRequestOut:
+def request_otp(body: OtpRequestIn, db: Session = DbSession) -> OtpRequestOut | JSONResponse:
     try:
         phone = normalize_phone(body.phone)
     except InvalidPhone as exc:
         raise BadRequest("enter a valid mobile number") from exc
     challenge, code = otp.request_code(db, phone, body.purpose, request_info.get().ip, body.language)
+    if code is None:
+        # Returned, not raised, so the failed attempt is saved and counts against the limits.
+        return JSONResponse(status_code=503, content={"error": {
+            "code": "unavailable",
+            "message": "we couldn't send a code just now; try again in a minute or call the hospital"}})
     settings = get_settings()
     return OtpRequestOut(challenge_id=challenge.id, expires_in_seconds=settings.otp_ttl_minutes * 60,
                          dev_code=code if settings.env == "dev" else None)

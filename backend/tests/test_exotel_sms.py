@@ -1,15 +1,18 @@
 """SMS through Exotel: sending on DLT templates, delivery reports, and a gateway that refuses."""
 
+from datetime import timedelta
+
 import httpx
 import pytest
 from pydantic import ValidationError
 from sqlalchemy import select
 
+from mmpms import timeutil
 from mmpms.db import session_scope
-from mmpms.models import Appointment, CallTask, Message, OtpChallenge
+from mmpms.models import Appointment, CallTask, Message, OtpChallenge, WebhookEvent
 from mmpms.providers import ProviderError, get_sms
 from mmpms.providers.exotel_sms import ExotelSms
-from tests.conftest import drain_queue
+from tests.conftest import drain_queue, tick
 from tests.helpers import book_online
 from tests.test_settings import _production
 
@@ -52,6 +55,14 @@ def test_a_refused_sms_is_an_error_the_callers_already_handle(response, code):
     with pytest.raises(ProviderError) as refused:
         _exotel(lambda request: response).send("+919876543210", "1107161234567890123", "text")
     assert refused.value.code == code
+
+
+def test_exotels_reason_is_logged_without_the_patients_number(caplog):
+    refusal = httpx.Response(400, json={"RestException": {"Status": 400, "Message": "Invalid To +919876543210"}})
+    with pytest.raises(ProviderError):
+        _exotel(lambda request: refusal).send("+919876543210", "1107161234567890123", "text")
+    [line] = [r.getMessage() for r in caplog.records if "Exotel refused" in r.getMessage()]
+    assert "9876543210" not in line and line.endswith("Invalid To +••••••••3210")
 
 
 def test_an_unreachable_gateway_is_an_error_too():
@@ -105,21 +116,61 @@ def test_a_failed_reminder_sms_puts_the_patient_on_the_call_list(client, monkeyp
         assert session.scalars(select(CallTask.reason)).one() == "reminder_unreached"
 
 
+def test_a_report_that_beats_its_message_is_tried_again_not_dropped(client, monkeypatch):
+    from mmpms.api.routers import webhooks
+
+    monkeypatch.setattr(webhooks, "get_sms", lambda: _exotel())
+    book_online(client)
+    failed = {"SmsSid": "SM88", "Status": "failed", "DetailedStatus": "FAILED_DLT_TEMPLATE"}
+    assert client.post("/webhooks/sms", params={"token": TOKEN}, data=failed).json() == {"stored": 1}
+    drain_queue()  # the send that will save SM88 hasn't committed yet
+    with session_scope() as session:
+        [event] = session.scalars(select(WebhookEvent)).all()
+        assert (event.processed_at, event.attempts) == (None, 0)  # waiting, not failed
+        appointment = session.scalars(select(Appointment)).one()
+        session.add(Message(direction="outbound", channel="sms", contact_point_id=appointment.contact_point_id,
+                            patient_id=appointment.patient_id, appointment_id=appointment.id, status="sent",
+                            purpose="appointment_reminders", provider_message_id="SM88"))
+    timeutil.clock.advance(timedelta(minutes=3))
+    tick()  # the sweep tries it again
+    with session_scope() as session:
+        assert session.scalars(select(Message.status).where(Message.provider_message_id == "SM88")).one() == "failed"
+        assert session.scalars(select(CallTask.reason)).one() == "reminder_unreached"
+
+    # A report whose message never appears (a sign-in code's) is let go after 5 minutes, with no alarm.
+    code = {"SmsSid": "SM99", "Status": "delivered"}
+    client.post("/webhooks/sms", params={"token": TOKEN}, data=code)
+    drain_queue()
+    timeutil.clock.advance(timedelta(minutes=6))
+    tick()
+    with session_scope() as session:
+        event = session.scalars(select(WebhookEvent).where(WebhookEvent.event_key.contains("SM99"))).one()
+        assert event.processed_at is not None and event.attempts == 0
+
+
 def test_sign_in_codes_are_urgent_and_a_refused_one_is_a_clear_error(client, monkeypatch):
     assert client.post("/public/otp", json={"phone": "+919876543210"}).status_code == 200
     assert get_sms().sent[-1].payload["urgent"] is True  # type: ignore[attr-defined]
 
     from mmpms.services import otp
 
-    monkeypatch.setattr(otp, "get_sms", lambda: _exotel(lambda request: httpx.Response(
-        400, json={"RestException": {"Status": 400, "Message": "Invalid DLT template"}})))
-    refused = client.post("/public/otp", json={"phone": "+919811122233"})
-    assert refused.status_code == 503 and "couldn't send a code" in refused.json()["error"]["message"]
-    with session_scope() as session:  # undone: it doesn't count against the number's limits
-        assert session.scalars(select(OtpChallenge).where(OtpChallenge.phone == "+919811122233")).all() == []
+    def slow_gateway(request):  # it may still have sent the SMS; we can't tell
+        raise httpx.ReadTimeout("no answer", request=request)
+
+    monkeypatch.setattr(otp, "get_sms", lambda: _exotel(slow_gateway))
+    for _ in range(3):
+        refused = client.post("/public/otp", json={"phone": "+919811122233"})
+        assert refused.status_code == 503 and "couldn't send a code" in refused.json()["error"]["message"]
+    # Failed sends still count, so a slow gateway can't be used to send codes without limit.
+    assert client.post("/public/otp", json={"phone": "+919811122233"}).status_code == 429
+    with session_scope() as session:
+        failed = session.scalars(select(OtpChallenge).where(OtpChallenge.phone == "+919811122233")).all()
+        assert len(failed) == 3 and all(c.expires_at <= c.created_at for c in failed)  # none can be used
 
 
 def test_production_sms_through_exotel_needs_the_sender_and_entity():
+    with pytest.raises(ValidationError, match="EXOTEL_API_TOKEN"):
+        _production(exotel_api_token="")  # calls go through Exotel too: no credentials, no start
     with pytest.raises(ValidationError, match="EXOTEL_SMS_SENDER"):
         _production(sms_provider="exotel", allow_mock_providers=False)
     ready = _production(sms_provider="exotel", exotel_sms_sender="CTYHSP", sms_dlt_entity_id="1101234567890123456",

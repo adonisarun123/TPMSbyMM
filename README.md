@@ -113,6 +113,18 @@ cd backend; .venv\Scripts\python -m pytest
 CI also fails on any known vulnerability in Python dependencies (`pip-audit`) or a high-severity one
 in npm dependencies (`npm audit`); both were clean when this was written.
 
+Python dependencies are locked with hashes: the production image installs `backend/requirements.lock`
+and CI `backend/requirements-dev.lock`, so a build never picks up a version nobody chose. The locks
+are resolved for Linux (the image and CI); on Windows, develop with `pip install -e ".[dev]"` as
+above. To update, after changing `pyproject.toml`, regenerate both in the image's own Python:
+
+```powershell
+docker run --rm -v ${PWD}/backend:/src -w /src python:3.12-slim sh -c "pip install -q pip-tools==7.7.0 && pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url -o requirements.lock pyproject.toml && pip-compile --quiet --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url --extra dev -o requirements-dev.lock pyproject.toml"
+```
+
+Prefer versions released at least two weeks earlier (hold newer ones back with `-P name==version`),
+unless a newer one fixes a known vulnerability; then run `pip-audit` on both locks.
+
 The tests use the real PostgreSQL from `docker compose` (database `mmpms_test`), with a fixed
 clock, in-memory queue and mock providers. They cover booking and double-booking, OTP limits,
 shared phones, reminder timing, WhatsApp-to-SMS fallback, button replies, STOP, webhook

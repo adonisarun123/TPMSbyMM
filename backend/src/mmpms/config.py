@@ -158,6 +158,9 @@ class Settings(BaseSettings):
                     raise ValueError(f"MMPMS_{name.upper()} must be set to a real secret in {self.env}")
             if self.auth_mode != "cognito":
                 raise ValueError("staff sign-in must use Cognito outside development")
+            if "exotel" in (self.sms_provider, self.telephony_provider) and not (
+                    self.exotel_sid and self.exotel_api_key and self.exotel_api_token):
+                raise ValueError("Exotel needs MMPMS_EXOTEL_SID, MMPMS_EXOTEL_API_KEY and MMPMS_EXOTEL_API_TOKEN")
             if self.sms_provider == "exotel" and not (self.exotel_sms_sender and self.sms_dlt_entity_id):
                 raise ValueError("SMS through Exotel needs MMPMS_EXOTEL_SMS_SENDER and MMPMS_SMS_DLT_ENTITY_ID")
             if "sslmode=verify-full" not in self.database_url or "BEGIN CERTIFICATE" not in self.database_ca_cert:

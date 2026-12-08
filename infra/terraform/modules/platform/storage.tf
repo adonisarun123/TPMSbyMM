@@ -108,9 +108,10 @@ resource "aws_s3_bucket_lifecycle_configuration" "data" {
         storage_class = "GLACIER_IR"
       }
     }
-    # Deleted after the retention period (the bucket is versioned: the old version goes a day later).
+    # Deleted a day after the app stops offering it (S3 rounds to midnight UTC; the app runs at
+    # 21:00 UTC), so a recording on offer always still exists. The old version goes a day later.
     expiration {
-      days = var.recording_retention_days
+      days = var.recording_retention_days + 1
     }
     noncurrent_version_expiration {
       noncurrent_days = 1
@@ -166,22 +167,24 @@ resource "aws_s3_bucket_lifecycle_configuration" "dr_data" {
       prefix = "recordings/"
     }
     expiration {
-      days = var.recording_retention_days
+      days = var.recording_retention_days + 1
     }
     noncurrent_version_expiration {
       noncurrent_days = 1
     }
   }
   rule {
-    # Restores need the last 35 days: a weekly full backup up to 42 days old plus later WAL. 60 days
-    # leaves a margin; files pgBackRest rewrites (backup.info) are always recent.
+    # Restores need the last 35 days: a weekly full backup up to 42 days old plus later WAL. Expiry
+    # goes by age, not by what a restore still needs, so 90 days leaves seven weeks for a broken
+    # backup to be noticed (the backup alarms fire within a day) before the last full could go.
+    # Files pgBackRest rewrites (backup.info) are always recent.
     id     = "backups-retention"
     status = "Enabled"
     filter {
       prefix = "pgbackrest/"
     }
     expiration {
-      days = 60
+      days = 90
     }
     noncurrent_version_expiration {
       noncurrent_days = 7

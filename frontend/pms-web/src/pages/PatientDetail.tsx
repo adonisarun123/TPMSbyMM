@@ -173,6 +173,11 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
                         onError={() => setPlaying(undefined)} />
                     ) : <button className="small" onClick={() => play(c.id)}>Play recording</button>
                   )}
+                  {c.recording_expired && (
+                    <span className="muted small-text" title="Recordings are deleted after the retention period">
+                      Recording deleted (retention period)
+                    </span>
+                  )}
                 </td>
               </tr>
             ))}

@@ -33,10 +33,12 @@ jobs:
         with:
           python-version: "3.12"
           cache: pip
-      - run: pip install -e ".[dev]"
+          cache-dependency-path: backend/requirements-dev.lock
+      - name: Locked dependencies, checked against their hashes
+        run: pip install --require-hashes -r requirements-dev.lock
       - run: ruff check src tests migrations
-      - name: Known vulnerabilities in Python dependencies
-        run: pip-audit --skip-editable
+      - name: Known vulnerabilities in the locked dependencies
+        run: pip-audit --disable-pip --require-hashes -r requirements.lock -r requirements-dev.lock
       - run: pytest -p no:warnings
 
   frontend:

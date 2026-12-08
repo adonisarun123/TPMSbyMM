@@ -36,6 +36,7 @@ packages = ["src/mmpms"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["src"]  # CI installs only the locked dependencies, not the project
 addopts = "-q"
 
 [tool.ruff]

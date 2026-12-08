@@ -4,14 +4,17 @@ FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1
+    PIP_NO_CACHE_DIR=1 \
+    PYTHONPATH=/app/src
 
 WORKDIR /app
 RUN useradd --system --uid 10001 --home /app app
 
-COPY pyproject.toml ./
+# Exactly the locked versions, each checked against its hash: nothing newer is picked up at build
+# time. The app runs from src (PYTHONPATH), so nothing is built or downloaded beyond the lock.
+COPY requirements.lock ./
+RUN pip install --require-hashes --no-deps -r requirements.lock
 COPY src ./src
-RUN pip install .
 
 COPY alembic.ini ./
 COPY migrations ./migrations

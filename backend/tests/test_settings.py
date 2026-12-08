@@ -12,6 +12,7 @@ def _production(**overrides):
     values = dict(env="production", auth_mode="cognito", app_secret=STRONG, whatsapp_webhook_secret=STRONG,
                   sms_webhook_secret=STRONG, meta_verify_token=STRONG, telephony_webhook_token=STRONG,
                   whatsapp_provider="meta", telephony_provider="exotel", allow_mock_providers=True,
+                  exotel_sid="hospital1", exotel_api_key="key", exotel_api_token="token",
                   database_url=TLS_URL, database_ca_cert=CA)
     values.update(overrides)
     return Settings(**values)
