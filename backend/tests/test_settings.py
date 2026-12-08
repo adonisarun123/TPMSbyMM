@@ -13,6 +13,7 @@ def _production(**overrides):
                   sms_webhook_secret=STRONG, meta_verify_token=STRONG, telephony_webhook_token=STRONG,
                   whatsapp_provider="meta", telephony_provider="exotel", allow_mock_providers=True,
                   exotel_sid="hospital1", exotel_api_key="key", exotel_api_token="token",
+                  hospital_name="Sunrise Hospital", hospital_phone="+918045671234",
                   database_url=TLS_URL, database_ca_cert=CA)
     values.update(overrides)
     return Settings(**values)
@@ -23,6 +24,16 @@ def test_public_placeholders_are_refused_outside_development():
         _production(whatsapp_webhook_secret="set-after-provider-signup")
     with pytest.raises(ValidationError, match="SMS_WEBHOOK_SECRET"):
         _production(sms_webhook_secret="short-secret")
+
+
+def test_production_refuses_the_made_up_hospital_name_and_phone():
+    with pytest.raises(ValidationError, match="MMPMS_HOSPITAL_NAME"):
+        _production(hospital_name="City Hospital")
+    with pytest.raises(ValidationError, match="MMPMS_HOSPITAL_PHONE"):
+        _production(hospital_phone="+911234567890")
+    assert Settings(env="staging", auth_mode="cognito", app_secret=STRONG, whatsapp_webhook_secret=STRONG,
+                    sms_webhook_secret=STRONG, meta_verify_token=STRONG, telephony_webhook_token=STRONG,
+                    database_url=TLS_URL, database_ca_cert=CA).hospital_name == "City Hospital"  # staging may
 
 
 def test_production_needs_a_verified_tls_database_connection():

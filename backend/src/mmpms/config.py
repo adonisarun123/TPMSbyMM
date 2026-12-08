@@ -163,6 +163,12 @@ class Settings(BaseSettings):
                 raise ValueError("Exotel needs MMPMS_EXOTEL_SID, MMPMS_EXOTEL_API_KEY and MMPMS_EXOTEL_API_TOKEN")
             if self.sms_provider == "exotel" and not (self.exotel_sms_sender and self.sms_dlt_entity_id):
                 raise ValueError("SMS through Exotel needs MMPMS_EXOTEL_SMS_SENDER and MMPMS_SMS_DLT_ENTITY_ID")
+        if self.env == "production":
+            # Both go into every message patients receive; the defaults are made up.
+            defaults = type(self).model_fields
+            for name in ("hospital_name", "hospital_phone"):
+                if getattr(self, name) == defaults[name].default:
+                    raise ValueError(f"set MMPMS_{name.upper()} to the hospital's own in production")
             if "sslmode=verify-full" not in self.database_url or "BEGIN CERTIFICATE" not in self.database_ca_cert:
                 raise ValueError(f"the database connection must be TLS with sslmode=verify-full and "
                                  f"MMPMS_DATABASE_CA_CERT set in {self.env}")

@@ -11,13 +11,27 @@ images = {
   database = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/mmpms-database:REPLACE_WITH_GIT_SHA"
 }
 alert_email = "ops@example-hospital.in"
-# Production refuses to start with a mock WhatsApp, SMS or telephony provider. Until every
-# provider account is live, either keep production switched off or, for a deliberate partial
-# launch, set MMPMS_ALLOW_MOCK_PROVIDERS = "true" so the gap is written down here.
+# How long call recordings are kept (over 90 days; default 180).
+# recording_retention_days = 180
+
+# Production refuses to start with a mock provider, the made-up hospital name or phone, or Exotel
+# without its account ID. Secrets (Exotel API key and token, Meta access token, webhook secrets)
+# go in the <name>/providers secret in Secrets Manager, never here.
 app_settings = {
-  MMPMS_HOSPITAL_NAME        = "City Hospital"
-  MMPMS_HOSPITAL_PHONE       = "+911234567890"
+  MMPMS_HOSPITAL_NAME  = "REPLACE: the hospital's name, at most 30 characters (it goes into every SMS)"
+  MMPMS_HOSPITAL_PHONE = "REPLACE: the number patients call, e.g. +918045671234"
+
   MMPMS_WHATSAPP_PROVIDER    = "meta"
-  MMPMS_TELEPHONY_PROVIDER   = "exotel"
-  MMPMS_ALLOW_MOCK_PROVIDERS = "true" # SMS has no real adapter yet; remove once it does
+  MMPMS_META_PHONE_NUMBER_ID = "REPLACE: from WhatsApp Manager"
+
+  MMPMS_SMS_PROVIDER      = "exotel"
+  MMPMS_EXOTEL_SMS_SENDER = "REPLACE: the DLT header, e.g. CTYHSP"
+  MMPMS_SMS_DLT_ENTITY_ID = "REPLACE: the DLT principal entity ID"
+
+  MMPMS_TELEPHONY_PROVIDER       = "exotel"
+  MMPMS_EXOTEL_SID               = "REPLACE: the Exotel account SID"
+  MMPMS_EXOTEL_CALLER_ID         = "REPLACE: the ExoPhone"
+  MMPMS_EXOTEL_REMINDER_FLOW_URL = "REPLACE: the reminder flow's URL"
+  MMPMS_RECORDING_URL_PREFIXES   = "REPLACE: where Exotel serves recordings, e.g. https://recordings.exotel.com/"
+  MMPMS_AGENT_RING_SECONDS       = "20" # the Connect applet's ring time per agent
 }

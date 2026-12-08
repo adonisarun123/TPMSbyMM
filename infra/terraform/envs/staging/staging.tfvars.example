@@ -11,8 +11,11 @@ images = {
   database = "123456789012.dkr.ecr.ap-south-1.amazonaws.com/mmpms-database:REPLACE_WITH_GIT_SHA"
 }
 alert_email = "ops@example-hospital.in"
+# Staging runs on the mock providers until the accounts exist; switch each one as it goes live
+# (see production.tfvars.example for the settings each needs).
 app_settings = {
   MMPMS_HOSPITAL_NAME     = "City Hospital"
   MMPMS_HOSPITAL_PHONE    = "+911234567890"
   MMPMS_WHATSAPP_PROVIDER = "mock" # "meta" once the WhatsApp account is live
+  # MMPMS_SMS_PROVIDER = "exotel", MMPMS_TELEPHONY_PROVIDER = "exotel" once Exotel is set up
 }

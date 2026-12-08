@@ -161,21 +161,34 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.p
 2. In `infra/terraform/envs/staging`, copy `staging.tfvars.example` to `staging.tfvars`, set the
    state bucket in `main.tf`, then `terraform init` and `terraform apply -var-file=staging.tfvars`.
 3. Point the hostnames at the `load_balancer_dns` output. Confirm the alarm email subscription.
-4. Create staff in Cognito and add each to one group (ADMIN, SUPERVISOR, AGENT, FRONT_DESK,
-   DOCTOR, AUDITOR); add a matching `staff_users` row with `external_sub` set to their Cognito `sub`.
-5. Set the GitHub environment variables listed at the top of `.github/workflows/deploy.yml`.
+4. Set the GitHub environment variables listed at the top of `.github/workflows/deploy.yml`.
    `AWS_DEPLOY_ROLE_ARN` is an IAM role you create for GitHub's OIDC provider
    (`token.actions.githubusercontent.com`). Its trust policy must require `aud` =
    `sts.amazonaws.com` and pin `sub` to this repository's two environments, for example
    `repo:<org>/<repo>:environment:staging` and `repo:<org>/<repo>:environment:production`. Never
    use a wildcard such as `repo:<org>/*`: anyone who can run a workflow in a matching repository or
    branch could then deploy. Give production approval rules in GitHub's environment settings.
-6. When provider accounts exist, put their credentials into the `<name>/providers` secret and set
+   The images are built on GitHub's ARM runners (`ubuntu-24.04-arm`); if your GitHub plan doesn't
+   offer them for this repository, the build job waits for a runner and never starts.
+5. Run the deploy: Actions → **Deploy** → Run workflow (or push to `main`). It builds the images,
+   runs the database migrations and rolls out the api, worker and web.
+6. Once, set up the new database with the bootstrap, run as a one-off of the migrate task:
+
+   ```powershell
+   aws ecs run-task --cluster <cluster> --task-definition <cluster>-migrate --launch-type EC2 --overrides '{"containerOverrides":[{"name":"migrate","command":["python","-m","mmpms.tools.bootstrap","--admin-email","<admin email>","--admin-name","<admin full name>"]}]}'
+   ```
+
+   It adds the hospital's branch (named from `MMPMS_HOSPITAL_NAME`), the system message templates
+   (with placeholder provider IDs, replaced in step 7) and the first admin, whom Cognito emails a
+   temporary password. Running it again changes nothing. The admin then adds departments,
+   doctors, their hours and all other staff in the PMS (Admin and Staff). Never run `mmpms.seed`
+   outside development: it refuses, because its sample doctors would appear on the booking site.
+7. When provider accounts exist, put their credentials into the `<name>/providers` secret and set
    `MMPMS_WHATSAPP_PROVIDER=meta` and `MMPMS_SMS_PROVIDER=exotel` (with `MMPMS_EXOTEL_SMS_SENDER`
    and `MMPMS_SMS_DLT_ENTITY_ID`). Register every template with Meta and on DLT and replace the
    `DLT-PLACEHOLDER-*` IDs through PMS → Message templates; see
    [docs/runbooks/message-templates.md](docs/runbooks/message-templates.md).
-7. Exotel, WhatsApp and DLT: follow [docs/runbooks/provider-onboarding.md](docs/runbooks/provider-onboarding.md).
+8. Exotel, WhatsApp and DLT: follow [docs/runbooks/provider-onboarding.md](docs/runbooks/provider-onboarding.md).
    In short, for Exotel: in `app_settings` set `MMPMS_TELEPHONY_PROVIDER=exotel`, `MMPMS_EXOTEL_SID`,
    `MMPMS_EXOTEL_CALLER_ID` (the ExoPhone) and `MMPMS_RECORDING_URL_PREFIXES` (where Exotel serves
    recordings). In the Exotel flow, add Passthru applets calling
@@ -186,7 +199,7 @@ cd backend; .venv\Scripts\python ..\infra\database\local-cluster\check_restore.p
    emergency department inside Exotel, and make both Passthru branches continue the call, so
    nothing depends on our servers. Set Exotel's recording retention to the minimum. Once Exotel
    confirms its IP ranges, set `telephony_webhook_cidrs` so the WAF only accepts its requests.
-8. Give each agent a `phone` and their Exotel user ID (PMS Staff → Edit), and doctors in
+9. Give each agent a `phone` and their Exotel user ID (PMS Staff → Edit), and doctors in
    sensitive departments their `department_id`.
 
 The app reaches PostgreSQL over TLS only (`sslmode=verify-full`), trusting a private CA that
@@ -194,8 +207,9 @@ Terraform makes for each environment; the database refuses unencrypted connectio
 The server certificate lasts 5 years; `database.tf` says how to renew it.
 
 Before production holds real data: run a failover drill and a point-in-time restore in staging,
-set `prevent_destroy = true` on the database volumes, and remember that Object Lock is in
-COMPLIANCE mode in production, so retention can't be shortened once set.
+and remember that Object Lock is in COMPLIANCE mode in production, so retention can't be shortened
+once set. The database volumes have `prevent_destroy`, so no plan can delete or replace them; to
+tear down a staging environment on purpose, turn it off in `database.tf` for that run only.
 
 ## Settings waiting for the client
 

@@ -146,7 +146,9 @@ resource "aws_ebs_volume" "db" {
   kms_key_id        = aws_kms_key.data.arn
   tags              = { Name = "${var.name}-${local.db_names[count.index]}-data" }
   lifecycle {
-    prevent_destroy = false # set to true once production holds real data
+    # The patient database lives here: Terraform refuses any plan that would delete or replace these
+    # volumes. To tear down a staging environment on purpose, set this to false for that run only.
+    prevent_destroy = true
   }
 }
 

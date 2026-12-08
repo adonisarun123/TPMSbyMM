@@ -1,8 +1,8 @@
-"""Reference data for development and tests: one branch, departments, doctors, staff and templates.
+"""Sample data for development and tests: one branch, departments, doctors, staff and templates.
 
-Run with:  python -m mmpms.seed
-Safe to run more than once. Real deployments load their own departments, doctors and staff;
-the message templates must match what was approved by Meta and registered on DLT.
+Run with:  python -m mmpms.seed   (development only; it refuses to run elsewhere)
+Safe to run more than once. A real environment is set up with mmpms.tools.bootstrap instead,
+which adds the branch, the system templates and a first admin, and nothing made up.
 """
 
 from datetime import time
@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from mmpms import timeutil
+from mmpms.config import get_settings
 from mmpms.db import session_scope
 from mmpms.models import Branch, Department, Doctor, DoctorSchedule, MessageTemplate, StaffUser
 from mmpms.services.templates import CONTEXTS, SYSTEM_TEMPLATES, variables_for
@@ -135,12 +136,43 @@ DESCRIPTIONS = {
 }
 
 
-def run(session: Session) -> None:
+def ensure_branch(session: Session, name: str = "Main Hospital") -> Branch:
+    """The hospital's one branch (the schema allows more later)."""
     branch = session.scalars(select(Branch).where(Branch.code == "MAIN")).first()
     if branch is None:
-        branch = Branch(code="MAIN", name="Main Hospital")
+        branch = Branch(code="MAIN", name=name)
         session.add(branch)
         session.flush()
+    return branch
+
+
+def ensure_system_templates(session: Session) -> int:
+    """The system's own message templates, in use, where none exists yet. Returns how many were added.
+
+    WhatsApp names and DLT IDs here are what the seed registers; a real deployment replaces the
+    placeholders through PMS → Message templates once Meta and DLT issue the real ones.
+    """
+    added = 0
+    for key, channel, language, provider_id, body, buttons in TEMPLATES:
+        existing = session.scalars(select(MessageTemplate).where(
+            MessageTemplate.key == key, MessageTemplate.channel == channel, MessageTemplate.language == language
+        )).first()
+        if existing is None:
+            context, purpose = SYSTEM_TEMPLATES[key]
+            session.add(MessageTemplate(
+                key=key, channel=channel, language=language, version=1, status="active",
+                provider_template_id=provider_id, body=body, variables=variables_for(body, CONTEXTS[context]),
+                buttons=buttons, purpose=purpose, category="authentication" if key == "otp" else "utility",
+                send_roles=SEND_ROLES.get(key, []), description=DESCRIPTIONS[key], activated_at=timeutil.now()))
+            added += 1
+        elif existing.description is None:
+            existing.description = DESCRIPTIONS[key]  # rows from before descriptions existed
+    session.flush()
+    return added
+
+
+def run(session: Session) -> None:
+    branch = ensure_branch(session)
 
     departments: dict[str, Department] = {}
     for name, public_name, sensitive in DEPARTMENTS:
@@ -181,23 +213,14 @@ def run(session: Session) -> None:
         if dept_name and member.department_id is None:
             member.department_id = departments[dept_name].id
 
-    for key, channel, language, provider_id, body, buttons in TEMPLATES:
-        existing = session.scalars(select(MessageTemplate).where(
-            MessageTemplate.key == key, MessageTemplate.channel == channel, MessageTemplate.language == language
-        )).first()
-        if existing is None:
-            context, purpose = SYSTEM_TEMPLATES[key]
-            session.add(MessageTemplate(
-                key=key, channel=channel, language=language, version=1, status="active",
-                provider_template_id=provider_id, body=body, variables=variables_for(body, CONTEXTS[context]),
-                buttons=buttons, purpose=purpose, category="authentication" if key == "otp" else "utility",
-                send_roles=SEND_ROLES.get(key, []), description=DESCRIPTIONS[key], activated_at=timeutil.now()))
-        elif existing.description is None:
-            existing.description = DESCRIPTIONS[key]  # rows from before descriptions existed
-    session.flush()
+    ensure_system_templates(session)
 
 
 def main() -> None:
+    if not get_settings().is_dev:
+        # Its sample doctors would appear on the booking site, and its staff can't sign in anyway.
+        raise SystemExit("mmpms.seed is for development only; set up a real environment with "
+                         "python -m mmpms.tools.bootstrap")
     with session_scope() as session:
         run(session)
     print("Seed data is in place.")
