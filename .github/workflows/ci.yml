@@ -22,8 +22,16 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U mmpms -d mmpms_test"
           --health-interval 3s --health-timeout 3s --health-retries 20
+      # Agent presence and its tests use a real Valkey; the tests clear it before each one.
+      valkey:
+        image: valkey/valkey:8.0-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "valkey-cli ping"
+          --health-interval 3s --health-timeout 3s --health-retries 20
     env:
       MMPMS_DATABASE_URL: postgresql+psycopg://mmpms:mmpms@localhost:5432/mmpms_test
+      MMPMS_VALKEY_URL: redis://localhost:6379/1
     defaults:
       run:
         working-directory: backend
