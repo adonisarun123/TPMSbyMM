@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { CalendarX2, ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import { api, Appointment, DelayDoctor, DelaySent, errorText, timeOf, today } from "../api";
 import SlotPicker from "./SlotPicker";
 
@@ -24,18 +25,50 @@ export default function Appointments({ canManage, canRecord, canDelay }: Props) 
     try { await action(); load(); } catch (e) { setError(errorText(e)); }
   }
 
+  const shift = (days: number) => {
+    const d = new Date(`${day}T00:00:00`);
+    d.setDate(d.getDate() + days);
+    setDay(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
+  };
+  const count = (...statuses: string[]) => rows.filter((a) => statuses.includes(a.status)).length;
+  const stats = [
+    { label: "Appointments", value: rows.length, tone: "" },
+    { label: "To confirm", value: count("booked"), tone: "tone-warn" },
+    { label: "Confirmed", value: count("confirmed"), tone: "tone-ok" },
+    { label: "Attended", value: count("completed"), tone: "tone-info" },
+    { label: "Cancelled or no-show", value: count("cancelled", "no_show"), tone: "tone-danger" },
+  ];
+
   return (
     <section>
       <header className="page-head">
-        <h1>Appointments</h1>
+        <div>
+          <h1>Appointments</h1>
+          <p className="muted">The clinic schedule for the chosen day. Times are India Standard Time.</p>
+        </div>
         <div className="row-actions">
-          {canDelay && <button className="secondary" onClick={() => setDelaying(true)}>Doctor running late</button>}
-          <input type="date" aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} />
+          {canDelay && <button className="secondary" onClick={() => setDelaying(true)}><Clock aria-hidden="true" />Doctor running late</button>}
+          <div className="day-nav">
+            <button className="icon-btn" onClick={() => shift(-1)} aria-label="Previous day"><ChevronLeft aria-hidden="true" /></button>
+            <input type="date" aria-label="Day" value={day} onChange={(e) => setDay(e.target.value)} />
+            <button className="icon-btn" onClick={() => shift(1)} aria-label="Next day"><ChevronRight aria-hidden="true" /></button>
+          </div>
+          {day !== today() && <button className="secondary" onClick={() => setDay(today())}>Today</button>}
         </div>
       </header>
+      <div className="stats" role="list" aria-label="This day at a glance">
+        {stats.map((s) => (
+          <div key={s.label} className={`stat ${s.tone}`} role="listitem">
+            <span className="stat-label">{s.label}</span>
+            <span className="stat-value">{s.value}</span>
+          </div>
+        ))}
+      </div>
       {error && <p className="error" role="alert">{error}</p>}
       {delaying && <DelayPanel onClose={() => setDelaying(false)} />}
-      {rows.length === 0 ? <p className="empty">No appointments on this day.</p> : (
+      {rows.length === 0 ? (
+        <div className="empty"><CalendarX2 aria-hidden="true" /><strong>No appointments on this day</strong><span>Choose another day, or book from a patient's record.</span></div>
+      ) : (
         <table className="table">
           <thead>
             <tr><th>Time</th><th>Patient</th><th>Doctor</th><th>Status</th><th>Source</th>{(canManage || canRecord) && <th />}</tr>

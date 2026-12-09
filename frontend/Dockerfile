@@ -5,6 +5,9 @@ ARG VITE_API_URL
 ARG VITE_AUTH_MODE=cognito
 ARG VITE_COGNITO_DOMAIN
 ARG VITE_COGNITO_CLIENT_ID
+# The hospital's name as patients see it on the booking site (and in Hindi, if it differs).
+ARG VITE_HOSPITAL_NAME
+ARG VITE_HOSPITAL_NAME_HI
 WORKDIR /src
 COPY booking-web/package.json booking-web/package-lock.json booking-web/
 COPY pms-web/package.json pms-web/package-lock.json pms-web/

@@ -1,7 +1,20 @@
 export type Lang = "en" | "hi";
 
 const en = {
-  hospital: "City Hospital",
+  hospital: import.meta.env.VITE_HOSPITAL_NAME || "City Hospital",
+  tagline: "Online appointments",
+  heroTitle: "Book a hospital appointment in a few minutes",
+  heroText: "Choose a department, doctor and time. We confirm by WhatsApp or SMS and remind you before your visit.",
+  trustSecure: "Verified with a one-time code",
+  trustReminders: "Reminders on WhatsApp or SMS",
+  trustCancel: "Cancel online any time",
+  morning: "Morning",
+  afternoon: "Afternoon",
+  evening: "Evening",
+  yourAppointment: "Your appointment",
+  bookedHelp: "If you chose WhatsApp or SMS, a confirmation is on its way to your phone. You can cancel from “My bookings”.",
+  emergency: "In a medical emergency, call 108 or go to the nearest emergency department. Do not wait for an appointment.",
+  footerPrivacy: "Your details are handled under the Digital Personal Data Protection Act, 2023.",
   title: "Book an appointment",
   manage: "My bookings",
   book: "Book a visit",
@@ -107,7 +120,20 @@ const en = {
 };
 
 const hi: typeof en = {
-  hospital: "सिटी हॉस्पिटल",
+  hospital: import.meta.env.VITE_HOSPITAL_NAME_HI || import.meta.env.VITE_HOSPITAL_NAME || "सिटी हॉस्पिटल",
+  tagline: "ऑनलाइन अपॉइंटमेंट",
+  heroTitle: "कुछ ही मिनटों में अस्पताल की अपॉइंटमेंट बुक करें",
+  heroText: "विभाग, डॉक्टर और समय चुनें। हम WhatsApp या SMS पर पुष्टि करते हैं और विज़िट से पहले याद दिलाते हैं।",
+  trustSecure: "एक बार के कोड से सत्यापित",
+  trustReminders: "WhatsApp या SMS पर रिमाइंडर",
+  trustCancel: "कभी भी ऑनलाइन रद्द करें",
+  morning: "सुबह",
+  afternoon: "दोपहर",
+  evening: "शाम",
+  yourAppointment: "आपकी अपॉइंटमेंट",
+  bookedHelp: "अगर आपने WhatsApp या SMS चुना है, तो पुष्टि आपके फ़ोन पर भेजी जा रही है। आप “मेरी बुकिंग” से रद्द कर सकते हैं।",
+  emergency: "चिकित्सा आपात स्थिति में 108 पर कॉल करें या नज़दीकी आपातकालीन विभाग में जाएँ। अपॉइंटमेंट का इंतज़ार न करें।",
+  footerPrivacy: "आपकी जानकारी डिजिटल व्यक्तिगत डेटा संरक्षण अधिनियम, 2023 के तहत संभाली जाती है।",
   title: "अपॉइंटमेंट बुक करें",
   manage: "मेरी बुकिंग",
   book: "विज़िट बुक करें",

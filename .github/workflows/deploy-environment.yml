@@ -24,10 +24,12 @@ jobs:
           aws-region: ap-south-1
       - uses: aws-actions/amazon-ecr-login@v2
       - name: Build the web image for this environment
-        # The static apps get their API and sign-in addresses at build time.
+        # The static apps get their API and sign-in addresses, and the hospital's name, at build time.
         run: |
           docker build -t "${{ vars.ECR_REGISTRY }}/mmpms-web:${{ inputs.environment }}-${{ github.sha }}" \
             --build-arg VITE_API_URL=${{ vars.API_URL }} \
+            --build-arg "VITE_HOSPITAL_NAME=${{ vars.HOSPITAL_NAME }}" \
+            --build-arg "VITE_HOSPITAL_NAME_HI=${{ vars.HOSPITAL_NAME_HI }}" \
             --build-arg VITE_COGNITO_DOMAIN=${{ vars.COGNITO_DOMAIN }} \
             --build-arg VITE_COGNITO_CLIENT_ID=${{ vars.COGNITO_CLIENT_ID }} frontend
           docker push "${{ vars.ECR_REGISTRY }}/mmpms-web:${{ inputs.environment }}-${{ github.sha }}"

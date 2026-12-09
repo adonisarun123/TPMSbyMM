@@ -6,7 +6,8 @@ name: Deploy
 #
 # Repository variables to set per GitHub environment (staging, production):
 #   AWS_DEPLOY_ROLE_ARN, ECR_REGISTRY, ECS_CLUSTER, APP_SUBNETS (comma-separated),
-#   APP_SECURITY_GROUP, API_URL, COGNITO_DOMAIN, COGNITO_CLIENT_ID
+#   APP_SECURITY_GROUP, API_URL, COGNITO_DOMAIN, COGNITO_CLIENT_ID,
+#   HOSPITAL_NAME (and HOSPITAL_NAME_HI if the Hindi name differs) for the booking site's header
 # The production environment must have "required reviewers" turned on.
 
 on:

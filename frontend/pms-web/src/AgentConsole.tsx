@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { PhoneIncoming } from "lucide-react";
 import { API_BASE } from "./api";
 import { getToken, onTokenChange } from "./auth";
 
@@ -76,6 +77,7 @@ export default function AgentConsole() {
 
   return (
     <div className="console">
+      <span className="console-label">Your call status</span>
       <div className="console-status">
         <span className={`dot ${connected ? status : "offline"}`} aria-hidden="true" />
         <span>{connected ? LABELS[status] ?? status : "Connecting…"}</span>
@@ -83,13 +85,13 @@ export default function AgentConsole() {
       {connected && (status === "available" ? (
         <button className="console-btn" onClick={() => send("away")}>Go away</button>
       ) : status !== "busy" && (
-        <button className="console-btn" onClick={() => send("available")}>{status === "wrap_up" ? "End wrap-up" : "Go available"}</button>
+        <button className="console-btn go" onClick={() => send("available")}>{status === "wrap_up" ? "End wrap-up" : "Go available"}</button>
       ))}
       {note && <p className="console-note" role="status">{note} <button className="link" onClick={() => setNote(undefined)}>Dismiss</button></p>}
       {pop && (
         <div className="pop" role="alert">
           <div className="pop-head">
-            <strong>Call from {pop.phone_masked}</strong>
+            <strong><PhoneIncoming aria-hidden="true" />Call from {pop.phone_masked}</strong>
             <button className="link" onClick={() => setPop(null)} aria-label="Close">Close</button>
           </div>
           {pop.ivr_choice && <p className="muted">IVR option {pop.ivr_choice}</p>}

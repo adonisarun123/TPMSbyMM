@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import {
+  Baby, Bell, Bone, Brain, CalendarDays, CalendarPlus, CalendarX2, Check, ChevronLeft, ChevronRight, CircleCheck, Clock, Ear, Eye,
+  Hand, HeartPulse, Hospital, Languages, ListChecks, ShieldCheck, Siren, Stethoscope, Sun, Sunset, Moon, UserRound, type LucideIcon,
+} from "lucide-react";
+import {
   api, ApiError, Appointment, ConsentState, DataRequest, DataRequestKind, Department, Doctor, MyData, PhonePatient, Slot,
 } from "./api";
 import { formatDay, formatTime, Lang, strings, Strings } from "./i18n";
@@ -23,6 +27,27 @@ function message(error: unknown): string {
   return error instanceof ApiError ? error.message : "Something went wrong. Please try again.";
 }
 
+// A recognisable icon for each kind of department; anything else gets the hospital.
+const DEPARTMENT_ICONS: [RegExp, LucideIcon][] = [
+  [/paediat|pediat|child/i, Baby], [/ortho|bone|spine/i, Bone], [/derma|skin/i, Hand], [/psych|mental|wellness|mind/i, Brain],
+  [/cardio|heart/i, HeartPulse], [/eye|ophthal/i, Eye], [/\bent\b|ear|nose/i, Ear], [/general|medicine|physician/i, Stethoscope],
+];
+const departmentIcon = (name: string): LucideIcon => DEPARTMENT_ICONS.find(([re]) => re.test(name))?.[1] ?? Hospital;
+
+function initials(name: string): string {
+  const parts = name.replace(/^Dr\.?\s+/i, "").split(/\s+/).filter(Boolean);
+  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+}
+
+const istHour = (iso: string) => Number(new Intl.DateTimeFormat("en-GB", { hour: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(new Date(iso)));
+
+function dayParts(day: string, lang: Lang) {
+  const date = new Date(`${day}T12:00:00+05:30`);
+  const locale = lang === "hi" ? "hi-IN" : "en-IN";
+  const part = (o: Intl.DateTimeFormatOptions) => new Intl.DateTimeFormat(locale, { ...o, timeZone: "Asia/Kolkata" }).format(date);
+  return { weekday: part({ weekday: "short" }), date: part({ day: "numeric" }), month: part({ month: "short" }) };
+}
+
 export default function App() {
   const [lang, setLang] = useState<Lang>(() => (localStorageGet("lang") as Lang) || "en");
   const [view, setView] = useState<View>("book");
@@ -34,22 +59,48 @@ export default function App() {
   }, [lang]);
 
   return (
-    <div className="page">
+    <div className="site">
       <header className="top">
-        <div className="brand">
-          <span className="mark" aria-hidden="true">+</span>
-          <span>{t.hospital}</span>
-        </div>
-        <nav className="tabs" aria-label="Sections">
-          <button className={view === "book" ? "tab active" : "tab"} onClick={() => setView("book")}>{t.book}</button>
-          <button className={view === "manage" ? "tab active" : "tab"} onClick={() => setView("manage")}>{t.manage}</button>
-        </nav>
-        <div className="lang" role="group" aria-label="Language">
-          <button aria-pressed={lang === "en"} onClick={() => setLang("en")}>English</button>
-          <button aria-pressed={lang === "hi"} onClick={() => setLang("hi")} lang="hi">हिन्दी</button>
+        <div className="top-inner">
+          <div className="brand">
+            <span className="mark" aria-hidden="true"><Hospital /></span>
+            <span className="brand-text"><strong>{t.hospital}</strong><span>{t.tagline}</span></span>
+          </div>
+          <nav className="tabs" aria-label="Sections">
+            <button className={view === "book" ? "tab active" : "tab"} aria-current={view === "book" ? "page" : undefined}
+              onClick={() => setView("book")}><CalendarPlus aria-hidden="true" />{t.book}</button>
+            <button className={view === "manage" ? "tab active" : "tab"} aria-current={view === "manage" ? "page" : undefined}
+              onClick={() => setView("manage")}><ListChecks aria-hidden="true" />{t.manage}</button>
+          </nav>
+          <div className="lang" role="group" aria-label="Language">
+            <Languages aria-hidden="true" />
+            <button aria-pressed={lang === "en"} onClick={() => setLang("en")}>English</button>
+            <button aria-pressed={lang === "hi"} onClick={() => setLang("hi")} lang="hi">हिन्दी</button>
+          </div>
         </div>
       </header>
-      <main className="card">{view === "book" ? <BookFlow t={t} lang={lang} /> : <Manage t={t} lang={lang} />}</main>
+      {view === "book" && (
+        <section className="hero no-print" aria-label={t.title}>
+          <div className="hero-inner">
+            <p className="hero-title">{t.heroTitle}</p>
+            <p className="hero-text">{t.heroText}</p>
+            <ul className="trust">
+              <li><ShieldCheck aria-hidden="true" />{t.trustSecure}</li>
+              <li><Bell aria-hidden="true" />{t.trustReminders}</li>
+              <li><CalendarX2 aria-hidden="true" />{t.trustCancel}</li>
+            </ul>
+          </div>
+        </section>
+      )}
+      <main className={view === "book" ? "page lifted" : "page"}>
+        <div className="card">{view === "book" ? <BookFlow t={t} lang={lang} /> : <Manage t={t} lang={lang} />}</div>
+      </main>
+      <footer className="foot no-print">
+        <div className="foot-inner">
+          <p className="emergency"><Siren aria-hidden="true" /><span>{t.emergency}</span></p>
+          <p className="foot-note">{t.footerPrivacy}</p>
+        </div>
+      </footer>
     </div>
   );
 }
@@ -93,7 +144,9 @@ function BookFlow({ t, lang }: { t: Strings; lang: Lang }) {
   if (step === "done" && booked) {
     return (
       <section className="done">
+        <span className="done-icon" aria-hidden="true"><CircleCheck /></span>
         <h1>{t.bookedTitle}</h1>
+        <p className="muted">{t.bookedHelp}</p>
         <dl className="summary">
           <div><dt>{t.stepDoctor}</dt><dd>{booked.doctor_name}</dd></div>
           <div><dt>{t.stepDepartment}</dt><dd>{booked.department_name}</dd></div>
@@ -114,24 +167,44 @@ function BookFlow({ t, lang }: { t: Strings; lang: Lang }) {
       <ol className="steps" aria-label="Progress">
         {labels.map((label, i) => (
           <li key={label} className={i < current ? "past" : i === current ? "now" : ""} aria-current={i === current ? "step" : undefined}>
-            <span className="num">{i + 1}</span>
+            <span className="num">{i < current ? <Check aria-hidden="true" /> : i + 1}</span>
             <span className="label">{label}</span>
           </li>
         ))}
       </ol>
+      {(step === "phone" || step === "details") && doctor && slot && (
+        <div className="selection" aria-label={t.yourAppointment}>
+          <span className="selection-avatar" aria-hidden="true">{initials(doctor.full_name)}</span>
+          <div>
+            <strong>{doctor.full_name}</strong>
+            <span>{department?.name}</span>
+          </div>
+          <div className="selection-when">
+            <span><CalendarDays aria-hidden="true" />{formatDay(slot.starts_at, lang)}</span>
+            <span><Clock aria-hidden="true" />{formatTime(slot.starts_at, lang)}</span>
+          </div>
+        </div>
+      )}
       {error && <p className="error" role="alert">{error}</p>}
 
       {step === "department" && (
         <section>
           <h1>{t.chooseDepartment}</h1>
           <div className="choices">
-            {departments.map((d) => (
-              <button key={d.id} className="choice" onClick={() => run(async () => {
-                setDepartment(d);
-                setDoctors(await api.doctors(d.id));
-                setStep("doctor");
-              })}>{d.name}</button>
-            ))}
+            {departments.map((d) => {
+              const Icon = departmentIcon(d.name);
+              return (
+                <button key={d.id} className="choice" disabled={busy} onClick={() => run(async () => {
+                  setDepartment(d);
+                  setDoctors(await api.doctors(d.id));
+                  setStep("doctor");
+                })}>
+                  <span className="choice-icon" aria-hidden="true"><Icon /></span>
+                  <span className="choice-text"><strong>{d.name}</strong></span>
+                  <ChevronRight className="chev" aria-hidden="true" />
+                </button>
+              );
+            })}
           </div>
         </section>
       )}
@@ -142,34 +215,54 @@ function BookFlow({ t, lang }: { t: Strings; lang: Lang }) {
           <p className="muted">{department?.name}</p>
           <div className="choices">
             {doctors.map((d) => (
-              <button key={d.id} className="choice" onClick={() => { setDoctor(d); setStep("time"); }}>{d.full_name}</button>
+              <button key={d.id} className="choice" onClick={() => { setDoctor(d); setStep("time"); }}>
+                <span className="choice-avatar" aria-hidden="true">{initials(d.full_name)}</span>
+                <span className="choice-text"><strong>{d.full_name}</strong><span>{department?.name}</span></span>
+                <ChevronRight className="chev" aria-hidden="true" />
+              </button>
             ))}
           </div>
-          <button className="link" onClick={() => setStep("department")}>{t.back}</button>
+          <button className="link back" onClick={() => setStep("department")}><ChevronLeft aria-hidden="true" />{t.back}</button>
         </section>
       )}
 
       {step === "time" && (
         <section>
           <h1>{t.chooseTime}</h1>
-          <p className="muted">{doctor?.full_name}</p>
+          <p className="muted with-icon"><UserRound aria-hidden="true" />{doctor?.full_name} · {department?.name}</p>
           <div className="days" role="listbox" aria-label={t.stepTime}>
-            {nextDays(14).map((d) => (
-              <button key={d} role="option" aria-selected={d === day} className={d === day ? "day on" : "day"} onClick={() => setDay(d)}>
-                {formatDay(`${d}T12:00:00+05:30`, lang)}
-              </button>
-            ))}
-          </div>
-          {slots.length === 0 ? <p className="muted">{t.noSlots}</p> : (
-            <div className="slots">
-              {slots.map((s) => (
-                <button key={s.starts_at} className="slot" onClick={() => { setSlot(s); setStep(token ? "details" : "phone"); }}>
-                  {formatTime(s.starts_at, lang)}
+            {nextDays(14).map((d) => {
+              const p = dayParts(d, lang);
+              return (
+                <button key={d} role="option" aria-selected={d === day} aria-label={formatDay(`${d}T12:00:00+05:30`, lang)}
+                  className={d === day ? "day on" : "day"} onClick={() => setDay(d)}>
+                  <span className="dow">{p.weekday}</span><span className="dnum">{p.date}</span><span className="mon">{p.month}</span>
                 </button>
-              ))}
+              );
+            })}
+          </div>
+          {slots.length === 0 ? <p className="empty-note"><CalendarX2 aria-hidden="true" />{t.noSlots}</p> : (
+            <div className="slot-groups">
+              {([[t.morning, Sun, (h: number) => h < 12], [t.afternoon, Sunset, (h: number) => h >= 12 && h < 17], [t.evening, Moon, (h: number) => h >= 17]] as const)
+                .map(([label, Icon, inPart]) => {
+                  const group = slots.filter((s) => inPart(istHour(s.starts_at)));
+                  if (group.length === 0) return null;
+                  return (
+                    <div key={label} className="slot-group">
+                      <h2 className="slot-head"><Icon aria-hidden="true" />{label}<span>{group.length}</span></h2>
+                      <div className="slots">
+                        {group.map((s) => (
+                          <button key={s.starts_at} className="slot" onClick={() => { setSlot(s); setStep(token ? "details" : "phone"); }}>
+                            {formatTime(s.starts_at, lang)}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
             </div>
           )}
-          <button className="link" onClick={() => setStep("doctor")}>{t.back}</button>
+          <button className="link back" onClick={() => setStep("doctor")}><ChevronLeft aria-hidden="true" />{t.back}</button>
         </section>
       )}
 

@@ -6,6 +6,7 @@ import {
 } from "../api";
 import { signInAgain } from "../auth";
 import SlotPicker from "./SlotPicker";
+import { ageOf, initials } from "../people";
 import { KIND_NAMES } from "./DataRequests";
 import { PURPOSE_NAMES } from "./Templates";
 
@@ -77,13 +78,18 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
 
   return (
     <section>
-      <header className="page-head">
-        <div>
-          <h1>{patient.full_name}</h1>
-          <p className="muted">
-            <span className="mono">{patient.mrn}</span>
-            {patient.date_of_birth && ` · born ${dateOf(patient.date_of_birth)}`} · {patient.sex} · messages in {patient.preferred_language === "hi" ? "Hindi" : "English"}
-          </p>
+      <header className="page-head profile">
+        <div className="profile-id">
+          <span className="avatar lg" aria-hidden="true">{initials(patient.full_name)}</span>
+          <div>
+            <h1>{patient.full_name}</h1>
+            <p className="meta">
+              <span className="tag mono">{patient.mrn}</span>
+              {patient.date_of_birth && <span className="tag">Born {dateOf(patient.date_of_birth)} · {ageOf(patient.date_of_birth)}</span>}
+              <span className="tag cap">{patient.sex === "unknown" ? "Sex not stated" : patient.sex}</span>
+              <span className="tag">Messages in {patient.preferred_language === "hi" ? "Hindi" : "English"}</span>
+            </p>
+          </div>
         </div>
         <div className="row-actions">
           <button className="secondary" onClick={() => setPanel("send")}>Send message</button>
