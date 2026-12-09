@@ -45,6 +45,14 @@ def test_confirmation_goes_by_whatsapp_then_sms_if_not_delivered(client):
         assert whatsapp.fallback_state == "sms_sent"
 
 
+def test_dev_outbox_names_the_template(client):
+    book_online(client)
+    tick()
+    latest = client.get("/dev/outbox").json()[0]
+    assert latest["direction"] == "outbound"
+    assert (latest["channel"], latest["template"]) == ("whatsapp", "booking_confirmation")
+
+
 def test_delivered_whatsapp_means_no_sms(client):
     book_online(client)
     tick()

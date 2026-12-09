@@ -14,7 +14,7 @@ from mmpms.api.routers.webhooks import store_and_queue
 from mmpms.api.schemas import StaffOut
 from mmpms.auth import issue_dev_token
 from mmpms.errors import NotFound
-from mmpms.models import Message, StaffUser
+from mmpms.models import Message, MessageTemplate, StaffUser
 from mmpms.providers import get_sms, get_whatsapp
 
 router = APIRouter(prefix="/dev", tags=["development only"])
@@ -47,8 +47,12 @@ def outbox(db: Session = DbSession) -> list[dict[str, Any]]:
     so this reads the database rather than the mock providers' memory. OTP codes are never
     stored; in development the booking site shows them instead."""
     rows = db.scalars(select(Message).order_by(Message.created_at.desc()).limit(50)).all()
+    template_ids = {m.template_id for m in rows if m.template_id}
+    keys = dict(db.execute(select(MessageTemplate.id, MessageTemplate.key)
+                           .where(MessageTemplate.id.in_(template_ids))).tuples().all()) if template_ids else {}
     return [{
         "id": str(m.id), "at": m.created_at.isoformat(), "direction": m.direction, "channel": m.channel,
+        "template": keys.get(m.template_id),
         "status": m.status, "provider_message_id": m.provider_message_id, "variables": m.variables,
         "text": m.body_text, "button": m.button_payload, "fallback": m.fallback_state,
         "appointment_id": str(m.appointment_id) if m.appointment_id else None,

@@ -95,6 +95,7 @@ cd frontend\pms-web; npm install; npm run dev
 - Booking website: http://localhost:5173. In development the OTP is shown on screen.
 - PMS: http://localhost:5174. Pick a seeded staff member to sign in.
 - API docs: http://localhost:8000/docs
+- A step-by-step checklist for trying everything by hand: [docs/local-testing.md](docs/local-testing.md).
 - What the mock providers "sent": http://localhost:8000/dev/outbox
 - Simulate a provider webhook: `POST /dev/simulate/whatsapp` with `{"events": [...]}` (format in `providers/mock.py`).
   Numbers ending in `0000` behave as "not on WhatsApp", to try the SMS fallback.
