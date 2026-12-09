@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
-import { CalendarX2, ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import { CalendarCheck, CalendarX2, ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import { api, Appointment, DelayDoctor, DelaySent, errorText, timeOf, today } from "../api";
+import { Alert, Empty, PageHead, Stats, type Stat } from "../ui";
 import SlotPicker from "./SlotPicker";
 
 type Props = { canManage: boolean; canRecord: boolean; canDelay: boolean };
@@ -31,22 +32,17 @@ export default function Appointments({ canManage, canRecord, canDelay }: Props) 
     setDay(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
   };
   const count = (...statuses: string[]) => rows.filter((a) => statuses.includes(a.status)).length;
-  const stats = [
-    { label: "Appointments", value: rows.length, tone: "" },
-    { label: "To confirm", value: count("booked"), tone: "tone-warn" },
-    { label: "Confirmed", value: count("confirmed"), tone: "tone-ok" },
-    { label: "Attended", value: count("completed"), tone: "tone-info" },
-    { label: "Cancelled or no-show", value: count("cancelled", "no_show"), tone: "tone-danger" },
+  const stats: Stat[] = [
+    { label: "Appointments", value: rows.length },
+    { label: "To confirm", value: count("booked"), tone: "warn" },
+    { label: "Confirmed", value: count("confirmed"), tone: "ok" },
+    { label: "Attended", value: count("completed"), tone: "info" },
+    { label: "Cancelled or no-show", value: count("cancelled", "no_show"), tone: "danger" },
   ];
 
   return (
     <section>
-      <header className="page-head">
-        <div>
-          <h1>Appointments</h1>
-          <p className="muted">The clinic schedule for the chosen day. Times are India Standard Time.</p>
-        </div>
-        <div className="row-actions">
+      <PageHead title="Appointments" description="The clinic schedule for the chosen day. Times are India Standard Time.">
           {canDelay && <button className="secondary" onClick={() => setDelaying(true)}><Clock aria-hidden="true" />Doctor running late</button>}
           <div className="day-nav">
             <button className="icon-btn" onClick={() => shift(-1)} aria-label="Previous day"><ChevronLeft aria-hidden="true" /></button>
@@ -54,20 +50,12 @@ export default function Appointments({ canManage, canRecord, canDelay }: Props) 
             <button className="icon-btn" onClick={() => shift(1)} aria-label="Next day"><ChevronRight aria-hidden="true" /></button>
           </div>
           {day !== today() && <button className="secondary" onClick={() => setDay(today())}>Today</button>}
-        </div>
-      </header>
-      <div className="stats" role="list" aria-label="This day at a glance">
-        {stats.map((s) => (
-          <div key={s.label} className={`stat ${s.tone}`} role="listitem">
-            <span className="stat-label">{s.label}</span>
-            <span className="stat-value">{s.value}</span>
-          </div>
-        ))}
-      </div>
-      {error && <p className="error" role="alert">{error}</p>}
+      </PageHead>
+      <Stats label="This day at a glance" items={stats} />
+      {error && <Alert>{error}</Alert>}
       {delaying && <DelayPanel onClose={() => setDelaying(false)} />}
       {rows.length === 0 ? (
-        <div className="empty"><CalendarX2 aria-hidden="true" /><strong>No appointments on this day</strong><span>Choose another day, or book from a patient's record.</span></div>
+        <Empty icon={CalendarX2} title="No appointments on this day">Choose another day, or book from a patient's record.</Empty>
       ) : (
         <table className="table">
           <thead>
@@ -165,16 +153,16 @@ function DelayPanel({ onClose }: { onClose: () => void }) {
         Today only. Goes to everyone whose appointment in that session is still ahead, by WhatsApp or else SMS,
         if their phone agreed to appointment messages. The message gives their time and the delay, never the doctor's name.
       </p>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       {result && (
-        <p className="ok" role="status">
+        <Alert tone="ok">
           Sent to {result.sent} of {result.recipients}.
           {result.not_reached > 0 && ` Couldn't be messaged (no consent, or no message in their language): ${result.not_reached_times.join(", ")}; please phone them.`}
           {result.failed > 0 && ` Not delivered: ${result.failed_times.join(", ")}.`}
-        </p>
+        </Alert>
       )}
       {!doctors ? <p className="muted">Loading…</p> : doctors.length === 0 ? (
-        <p className="empty">No appointments still to come today.</p>
+        <Empty icon={CalendarCheck} title="No appointments still to come today" />
       ) : (
         <ul className="sessions">
           {doctors.flatMap((d) => d.sessions.map((s) => {

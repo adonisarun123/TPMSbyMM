@@ -144,7 +144,7 @@ export default function App() {
       <div className="main">
         <header className="topbar">
           <button className="icon-btn menu-btn" onClick={() => setMenuOpen(true)} aria-label="Open menu"><Menu aria-hidden="true" /></button>
-          <div className="crumb">{current ? <>{current.section}<span aria-hidden="true">/</span><strong>{current.label}</strong></> : <strong>Patient</strong>}</div>
+          <div className="crumb">{current ? <><span className="crumb-section">{current.section}</span><span className="crumb-section" aria-hidden="true">/</span><strong>{current.label}</strong></> : <strong>Patient</strong>}</div>
           <div className="spacer" />
           {AUTH_MODE === "dev" && <span className="env" title="Development: test data and mock providers">Development</span>}
           <div className="today"><Calendar aria-hidden="true" /><span>{TODAY_LABEL.format(new Date())}</span></div>

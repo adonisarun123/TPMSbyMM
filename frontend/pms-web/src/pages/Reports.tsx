@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import {
+  CalendarCheck, CircleAlert, CircleCheck, Hourglass, PhoneIncoming, PhoneMissed, PhoneOutgoing, Timer, type LucideIcon,
+} from "lucide-react";
 import { api, errorText, Report } from "../api";
+import { Alert, Empty, PageHead, SectionHead } from "../ui";
 
 const SOURCE_NAMES: Record<string, string> = { web: "Website", agent: "Call centre", desk: "Front desk" };
 const CHANNEL_NAMES: Record<string, string> = { whatsapp: "WhatsApp", sms: "SMS" };
@@ -28,20 +32,27 @@ export default function Reports() {
   useEffect(load, [load]);
 
   const preset = (days: number) => { setFrom(localDay(-(days - 1))); setTo(localDay()); };
+  const current = to === localDay() ? [7, 30, 90].find((d) => from === localDay(-(d - 1))) : undefined;
 
   return (
     <section>
-      <header className="page-head">
-        <h1>Reports</h1>
-        <div className="filters" role="group" aria-label="Period">
-          <button className="small" onClick={() => preset(7)}>Last 7 days</button>
-          <button className="small" onClick={() => preset(30)}>Last 30 days</button>
-          <label className="inline">From<input type="date" value={from} max={to} onChange={(e) => setFrom(e.target.value)} /></label>
-          <label className="inline">To<input type="date" value={to} min={from} onChange={(e) => setTo(e.target.value)} /></label>
+      <PageHead title="Reports"
+        description="Counts and rates only; no patient is shown. Calls are inbound calls to the call centre, by the day they came in (IST).">
+        <div className="range">
+          <div className="segmented" role="group" aria-label="Period">
+            {[7, 30, 90].map((d) => (
+              <button key={d} type="button" aria-pressed={current === d} className={current === d ? "on" : undefined}
+                onClick={() => preset(d)}>{d} days</button>
+            ))}
+          </div>
+          <div className="dates">
+            <input type="date" aria-label="From" value={from} max={to} onChange={(e) => setFrom(e.target.value)} />
+            <span aria-hidden="true">to</span>
+            <input type="date" aria-label="To" value={to} min={from} onChange={(e) => setTo(e.target.value)} />
+          </div>
         </div>
-      </header>
-      <p className="muted">Counts and rates only; no patient is shown. Calls are inbound calls to the call centre, by the day they came in (IST).</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      </PageHead>
+      {error && <Alert>{error}</Alert>}
       {report && <ReportBody report={report} />}
     </section>
   );
@@ -53,40 +64,40 @@ function ReportBody({ report }: { report: Report }) {
   return (
     <>
       <div className="kpis">
-        <Tile label="Inbound calls" value={count(calls.offered)}
+        <Tile icon={PhoneIncoming} label="Inbound calls" value={count(calls.offered)}
           note={`${count(calls.answered)} answered · ${count(calls.abandoned)} abandoned`} />
-        <Tile label={`Answered within ${calls.target_seconds} s`} value={pct(calls.service_level)}
+        <Tile icon={Timer} label={`Answered within ${calls.target_seconds} s`} value={pct(calls.service_level)}
           note={calls.service_level == null ? "No finished calls" : `Target ${pct(calls.target_rate)}`}>
           {calls.service_level != null && (
             <>
               <Meter value={calls.service_level} target={calls.target_rate} />
-              <span className={`status ${onTarget ? "good" : "warning"}`}>
-                <span aria-hidden="true">{onTarget ? "✓" : "!"}</span>{onTarget ? "On target" : "Below target"}
+              <span className={`badge ${onTarget ? "ok" : "warn"}`}>
+                {onTarget ? <CircleCheck aria-hidden="true" /> : <CircleAlert aria-hidden="true" />}{onTarget ? "On target" : "Below target"}
               </span>
             </>
           )}
         </Tile>
-        <Tile label="Abandoned" value={pct(calls.abandon_rate)} note="Callers who hung up before an answer" />
-        <Tile label="Average wait" value={calls.average_wait_seconds == null ? "—" : `${Math.round(calls.average_wait_seconds)} s`}
+        <Tile icon={PhoneMissed} label="Abandoned" value={pct(calls.abandon_rate)} note="Callers who hung up before an answer" />
+        <Tile icon={Hourglass} label="Average wait" value={calls.average_wait_seconds == null ? "—" : `${Math.round(calls.average_wait_seconds)} s`}
           note="From reaching the queue to an answer" />
-        <Tile label={`Callbacks closed within ${callbacks.target_hours} h`} value={pct(callbacks.within_target_rate)}
+        <Tile icon={PhoneOutgoing} label={`Callbacks closed within ${callbacks.target_hours} h`} value={pct(callbacks.within_target_rate)}
           note={`${count(callbacks.created)} added · ${callbacks.median_hours_to_close == null ? "none closed" : `median ${callbacks.median_hours_to_close} h`} · ${count(callbacks.open_now)} open now`} />
       </div>
 
-      <h2>Inbound calls per day</h2>
+      <SectionHead title="Inbound calls per day" />
       <DailyCalls daily={report.daily} />
 
-      <h2>Message delivery</h2>
-      {messages.length === 0 ? <p className="empty">No messages sent in this period.</p> : (
+      <SectionHead title="Message delivery" />
+      {messages.length === 0 ? <Empty icon={CalendarCheck} title="No messages sent in this period" /> : (
         <table className="table numbers">
-          <thead><tr><th>Message</th><th>Channel</th><th>Sent</th><th>Delivered</th><th>Read</th><th>Failed</th></tr></thead>
+          <thead><tr><th>Message</th><th>Channel</th><th className="num">Sent</th><th className="num">Delivered</th><th className="num">Read</th><th className="num">Failed</th></tr></thead>
           <tbody>
             {messages.map((m) => (
               <tr key={`${m.template}-${m.channel}`}>
                 <td>{m.template.replace(/_/g, " ")}</td>
                 <td>{CHANNEL_NAMES[m.channel] ?? m.channel}</td>
                 <td className="num">{count(m.sent)}</td>
-                <td className="num">{pct(m.delivery_rate)}</td>
+                <td className="num"><Rate value={m.delivery_rate} /></td>
                 <td className="num">{m.read_rate == null ? <span className="muted" title="SMS has no read receipts">n/a</span> : pct(m.read_rate)}</td>
                 <td className="num">{pct(m.failure_rate)}</td>
               </tr>
@@ -95,16 +106,16 @@ function ReportBody({ report }: { report: Report }) {
         </table>
       )}
 
-      <h2>Appointments in this period</h2>
-      {appointments.total === 0 ? <p className="empty">No appointments in this period.</p> : (
+      <SectionHead title="Appointments in this period" count={appointments.total} />
+      {appointments.total === 0 ? <Empty icon={CalendarCheck} title="No appointments in this period" /> : (
         <table className="table numbers">
-          <thead><tr><th>Booked through</th><th>Appointments</th><th>Share</th></tr></thead>
+          <thead><tr><th>Booked through</th><th className="num">Appointments</th><th className="num">Share</th></tr></thead>
           <tbody>
             {Object.entries(appointments.by_source).sort((a, b) => b[1] - a[1]).map(([source, n]) => (
               <tr key={source}>
                 <td>{SOURCE_NAMES[source] ?? source}</td>
                 <td className="num">{count(n)}</td>
-                <td className="num">{pct(n / appointments.total)}</td>
+                <td className="num"><Rate value={n / appointments.total} /></td>
               </tr>
             ))}
           </tbody>
@@ -119,10 +130,22 @@ function ReportBody({ report }: { report: Report }) {
   );
 }
 
-function Tile({ label, value, note, children }: { label: string; value: string; note?: string; children?: React.ReactNode }) {
+function Rate({ value }: { value: number | null }) {
+  return (
+    <span className="rate">
+      {pct(value)}
+      {value != null && <span className="rate-bar" aria-hidden="true"><span style={{ width: `${Math.min(100, value * 100)}%` }} /></span>}
+    </span>
+  );
+}
+
+function Tile({ icon: Icon, label, value, note, children }: { icon: LucideIcon; label: string; value: string; note?: string; children?: ReactNode }) {
   return (
     <div className="tile">
-      <span className="tile-label">{label}</span>
+      <div className="tile-top">
+        <span className="tile-label">{label}</span>
+        <span className="tile-icon" aria-hidden="true"><Icon /></span>
+      </div>
       <span className="tile-value">{value}</span>
       {children}
       {note && <span className="tile-note">{note}</span>}
@@ -221,7 +244,7 @@ function DailyCalls({ daily }: { daily: Report["daily"] }) {
       <details className="table-view">
         <summary>Show as a table</summary>
         <table className="table numbers">
-          <thead><tr><th>Day</th><th>Calls</th><th>Answered</th><th>Abandoned</th></tr></thead>
+          <thead><tr><th>Day</th><th className="num">Calls</th><th className="num">Answered</th><th className="num">Abandoned</th></tr></thead>
           <tbody>
             {daily.map((d) => (
               <tr key={d.day}><td>{dayLabel(d.day)}</td><td className="num">{d.inbound}</td><td className="num">{d.answered}</td><td className="num">{d.abandoned}</td></tr>

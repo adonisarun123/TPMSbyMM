@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Plus, Search, UserRoundSearch } from "lucide-react";
 import { api, dateOf, errorText, PatientSummary } from "../api";
 import { initials } from "../people";
+import { Alert } from "../ui";
 
 export default function Patients({ canCreate }: { canCreate: boolean }) {
   const [q, setQ] = useState("");
@@ -33,7 +34,7 @@ export default function Patients({ canCreate }: { canCreate: boolean }) {
         </div>
         <button className="primary">Search</button>
       </form>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       {!rows && !adding && (
         <div className="empty"><UserRoundSearch aria-hidden="true" /><strong>Search for a patient</strong><span>Results show the hospital number and the last four digits of each phone.</span></div>
       )}
@@ -69,7 +70,7 @@ function NewPatient({ onClose }: { onClose: () => void }) {
     <div className="panel">
       <h2>New patient</h2>
       <p className="muted">If the same name and date of birth are already linked to this phone, the existing record is used.</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       <form className="grid-form" onSubmit={async (e) => {
         e.preventDefault();
         try { navigate(`/patients/${(await api.createPatient(form)).id}`); } catch (err) { setError(errorText(err)); }

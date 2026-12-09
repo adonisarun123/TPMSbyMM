@@ -4,7 +4,9 @@ import {
   api, ApiError, CallRow, DataRequestKind, dateOf, dateTimeOf, errorText, PatientDetail as Detail, SendOptions,
   TimelineItem,
 } from "../api";
+import { CalendarPlus, FileLock, GitMerge, History, MessageSquareText, PhoneOff, Send, UserPen } from "lucide-react";
 import { signInAgain } from "../auth";
+import { Alert, Empty, SectionHead } from "../ui";
 import SlotPicker from "./SlotPicker";
 import { ageOf, initials } from "../people";
 import { KIND_NAMES } from "./DataRequests";
@@ -74,7 +76,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
   }
 
   if (restricted) return <BreakGlass patientId={id} onGranted={load} />;
-  if (!patient) return <section>{error ? <p className="error">{error}</p> : <p className="muted">Loading…</p>}</section>;
+  if (!patient) return <section>{error ? <Alert>{error}</Alert> : <p className="muted">Loading…</p>}</section>;
 
   return (
     <section>
@@ -92,17 +94,17 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
           </div>
         </div>
         <div className="row-actions">
-          <button className="secondary" onClick={() => setPanel("send")}>Send message</button>
-          {canCorrect && <button className="secondary" onClick={() => setPanel("correct")}>Correct details</button>}
-          {canCorrect && <button className="secondary" onClick={() => setPanel("request")}>Log data request</button>}
-          {canMerge && <button className="secondary" onClick={() => setMerging(true)}>Merge duplicate</button>}
-          {canManage && <button className="primary" onClick={() => setBooking(true)}>Book appointment</button>}
+          <button className="secondary" onClick={() => setPanel("send")}><Send aria-hidden="true" />Send message</button>
+          {canCorrect && <button className="secondary" onClick={() => setPanel("correct")}><UserPen aria-hidden="true" />Correct details</button>}
+          {canCorrect && <button className="secondary" onClick={() => setPanel("request")}><FileLock aria-hidden="true" />Log data request</button>}
+          {canMerge && <button className="secondary" onClick={() => setMerging(true)}><GitMerge aria-hidden="true" />Merge duplicate</button>}
+          {canManage && <button className="primary" onClick={() => setBooking(true)}><CalendarPlus aria-hidden="true" />Book appointment</button>}
         </div>
       </header>
       {merging && <MergePanel patientId={patient.id} patientName={patient.full_name} onClose={() => setMerging(false)}
         onMerged={(keptId) => { setMerging(false); navigate(`/patients/${keptId}`); }} />}
-      {error && <p className="error" role="alert">{error}</p>}
-      {notice && <p className="ok" role="status">{notice}</p>}
+      {error && <Alert>{error}</Alert>}
+      {notice && <Alert tone="ok">{notice}</Alert>}
 
       {panel === "send" && <SendPanel patient={patient} onClose={() => setPanel(undefined)}
         onSent={(text) => { setPanel(undefined); setNotice(text); load(); }} />}
@@ -127,7 +129,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
         </div>
       )}
 
-      <h2>Phone numbers and consent</h2>
+      <SectionHead title="Phone numbers and consent" count={patient.contacts.length} />
       <div className="cards">
         {patient.contacts.map((c) => {
           const granted = (channel: string, purpose: string) =>
@@ -159,8 +161,8 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
         })}
       </div>
 
-      <h2>Calls</h2>
-      {calls.length === 0 ? <p className="empty">No calls yet.</p> : (
+      <SectionHead title="Calls" count={calls.length} />
+      {calls.length === 0 ? <Empty icon={PhoneOff} title="No calls yet" /> : (
         <table className="table">
           <thead><tr><th>When</th><th>Direction</th><th>Status</th><th>Length</th><th>Agent</th><th /></tr></thead>
           <tbody>
@@ -191,8 +193,8 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
         </table>
       )}
 
-      <h2>Timeline</h2>
-      {timeline.length === 0 ? <p className="empty">Nothing yet.</p> : (
+      <SectionHead title="Timeline" />
+      {timeline.length === 0 ? <Empty icon={History} title="Nothing yet" /> : (
         <ol className="timeline">
           {timeline.map((item, i) => (
             <li key={i} className={`tl-${item.kind}`}>
@@ -229,7 +231,7 @@ function CorrectPanel({ patient, onClose, onSaved }: { patient: Detail; onClose:
     <div className="panel">
       <h2>Correct details</h2>
       <p className="muted">Only fix mistakes in this patient's own details. The change and its reason are logged.</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       <div className="form-grid">
         <label>Full name<input value={fullName} maxLength={120} onChange={(e) => setFullName(e.target.value)} /></label>
         <label>Date of birth<input type="date" value={dob} onChange={(e) => setDob(e.target.value)} /></label>
@@ -276,7 +278,7 @@ function DataRequestPanel({ patient, onClose, onLogged }: {
     <div className="panel">
       <h2>Log a data request</h2>
       <p className="muted">For a patient asking in person or on the phone. The grievance officer decides it; the patient can follow it under "My bookings" on the website with this phone number.</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       <div className="form-grid">
         <label>The patient wants to
           <select value={kind} onChange={(e) => setKind(e.target.value as DataRequestKind)}>
@@ -323,7 +325,7 @@ function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: ()
         <h1>Restricted record</h1>
         <p>This patient's record is restricted. If you need it to care for the patient, you can open it now for 30 minutes.</p>
         <p className="muted">Access is granted straight away, the privacy officer is told immediately, and your use is reviewed afterwards. Every view is logged.</p>
-        {error && <p className="error" role="alert">{error}</p>}
+        {error && <Alert>{error}</Alert>}
         <label>Reason
           <select value={reason} onChange={(e) => setReason(e.target.value)}>
             {Object.entries(REASONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -358,7 +360,7 @@ function MergePanel({ patientId, patientName, onClose, onMerged }: {
     <div className="panel">
       <h2>Merge {patientName} into another record</h2>
       <p className="muted">Use this when the same person has two records. Appointments, messages, calls and phone numbers move to the record you keep. This can't be undone from the PMS.</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       <form className="search" onSubmit={async (e) => {
         e.preventDefault();
         try { setResults((await api.searchPatients(q.trim())).filter((r) => r.id !== patientId)); } catch (err) { setError(errorText(err)); }
@@ -437,9 +439,9 @@ function SendPanel({ patient, onClose, onSent }: { patient: Detail; onClose: () 
     <div className="panel">
       <h2>Send a message</h2>
       <p className="muted">Only approved templates. The system fills in every value, so nothing typed here reaches the patient.</p>
-      {error && <p className="error" role="alert">{error}</p>}
+      {error && <Alert>{error}</Alert>}
       {!options ? <p className="muted">Loading…</p> : options.templates.length === 0 ? (
-        <p className="empty">There are no messages your role can send.</p>
+        <Empty icon={MessageSquareText} title="There are no messages your role can send" />
       ) : (
         <>
           <div className="grid-form">
