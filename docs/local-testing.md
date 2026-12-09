@@ -26,7 +26,12 @@ Some things to know:
   (Invoke-RestMethod http://localhost:8010/dev/outbox) | Select-Object -First 8 at, template, channel, direction, status, provider_message_id | Format-Table -AutoSize
   ```
 
-  `at` is in UTC (India is 5 h 30 min ahead). Keep this window open; you'll use it often.
+  `at` is in UTC (India is 5 h 30 min ahead). Keep this window open; you'll use it often. If the
+  IDs are cut off, get the latest one of a kind with (change the template name as needed):
+
+  ```powershell
+  ((Invoke-RestMethod http://localhost:8010/dev/outbox) | Where-Object template -eq 'booking_confirmation' | Select-Object -First 1).provider_message_id
+  ```
 - **The sign-in code (OTP) is shown on the booking site's screen**, because no SMS is sent.
 - **A phone can ask for at most 3 codes in 10 minutes and 10 a day.** If you hit the limit, use
   another number.
@@ -85,9 +90,10 @@ In the PMS, http://localhost:5174, sign in as **Aarti Agent**:
 
 Reminders go 24 hours and 2 hours before a visit. To get one soon:
 
-- [ ] 3.1 On the booking site, book Ravi (98765 43210) with a doctor for **tomorrow**, at a time about
-  30 minutes later than the time now (between 9 am and 8 pm).
-  *About 30 minutes later the outbox shows an `appointment_reminder`.*
+- [ ] 3.1 On the booking site, book Ravi (98765 43210) so a reminder falls due soon. The seeded doctors
+  work 9:30 am–1:30 pm and 4–6 pm, so either book **today** a little over 2 hours from now (the 2-hour
+  reminder), or **tomorrow** about 30 minutes later than the time now (the 24-hour reminder).
+  *When it falls due, the outbox shows an `appointment_reminder`.*
 - [ ] 3.2 Press the reminder's **Confirm** button, using the reminder's `provider_message_id`:
 
   ```powershell
