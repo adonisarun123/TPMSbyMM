@@ -596,3 +596,8 @@ pre.details { margin: 0; font: 12px/1.55 var(--mono); white-space: pre-wrap; ove
   .topbar .crumb-section { display: none; }
   .topbar .crumb strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 }
+.slot.on, .slot.on:hover { background: var(--primary); border-color: var(--primary); color: #fff; }
+.pick-confirm { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.pick button.on, .pick button[aria-pressed="true"] { border-color: var(--primary); background: var(--primary-tint); box-shadow: 0 0 0 2px var(--ring); }
+.audit-grant { margin-left: 6px; }
+.chip.no_show { text-transform: none; }

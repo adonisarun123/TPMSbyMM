@@ -7,6 +7,16 @@ import SlotPicker from "./SlotPicker";
 
 type Props = { canManage: boolean; canRecord: boolean; canDelay: boolean };
 
+// The same words the buttons and the day's counts use.
+const STATUS_LABELS: Record<string, string> = {
+  booked: "Booked", confirmed: "Confirmed", completed: "Attended", no_show: "No-show", cancelled: "Cancelled",
+};
+// "16:00" -> "4:00 pm", as times appear everywhere else in the PMS.
+const twelveHour = (hhmm: string) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return `${h % 12 || 12}:${String(m).padStart(2, "0")} ${h < 12 ? "am" : "pm"}`;
+};
+
 export default function Appointments({ canManage, canRecord, canDelay }: Props) {
   const [day, setDay] = useState(today());
   const [rows, setRows] = useState<Appointment[]>([]);
@@ -32,6 +42,7 @@ export default function Appointments({ canManage, canRecord, canDelay }: Props) 
     setDay(`${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`);
   };
   const count = (...statuses: string[]) => rows.filter((a) => statuses.includes(a.status)).length;
+  const cancellingRow = rows.find((r) => r.id === cancelling);
   const stats: Stat[] = [
     { label: "Appointments", value: rows.length },
     { label: "To confirm", value: count("booked"), tone: "warn" },
@@ -68,23 +79,27 @@ export default function Appointments({ canManage, canRecord, canDelay }: Props) 
                 <td><Link to={`/patients/${a.patient_id}`}>{a.patient_name}</Link><span className="sub">{a.mrn} · {a.contact_masked}</span></td>
                 <td>{a.restricted ? <span className="chip restricted-chip">Restricted</span>
                   : <>{a.doctor_name}<span className="sub">{a.department_name}</span></>}</td>
-                <td><span className={`chip ${a.status}`}>{a.status.replace("_", " ")}</span></td>
+                <td><span className={`chip ${a.status}`}>{STATUS_LABELS[a.status] ?? a.status.replace("_", " ")}</span></td>
                 <td className="muted">{a.source}</td>
                 {(canManage || canRecord) && (
                   <td className="actions">
                     {canRecord && (a.status === "booked" || a.status === "confirmed") && day <= today() && (
                       <>
-                        <button className="small" onClick={() => act(() => api.recordOutcome(a.id, "attended"))}>Attended</button>
+                        <button className="small" aria-label={`Mark ${a.patient_name} attended, ${timeOf(a.starts_at)}`}
+                          onClick={() => act(() => api.recordOutcome(a.id, "attended"))}>Attended</button>
                         {new Date(a.starts_at) <= new Date() && (
-                          <button className="small" onClick={() => act(() => api.recordOutcome(a.id, "no_show"))}>No-show</button>
+                          <button className="small" aria-label={`Mark ${a.patient_name} as a no-show, ${timeOf(a.starts_at)}`}
+                            onClick={() => act(() => api.recordOutcome(a.id, "no_show"))}>No-show</button>
                         )}
                       </>
                     )}
-                    {canManage && a.status === "booked" && <button className="small" onClick={() => act(() => api.confirm(a.id))}>Confirm</button>}
+                    {canManage && a.status === "booked" && <button className="small" aria-label={`Confirm ${a.patient_name}'s appointment at ${timeOf(a.starts_at)}`}
+                      onClick={() => act(() => api.confirm(a.id))}>Confirm</button>}
                     {canManage && (a.status === "booked" || a.status === "confirmed") && (
                       <>
-                        {a.doctor_id && <button className="small" onClick={() => setMoving(a)}>Reschedule</button>}
-                        <button className="small" onClick={() => { setCancelling(a.id); setReason(""); }}>Cancel</button>
+                        {a.doctor_id && <button className="small" aria-label={`Reschedule ${a.patient_name}, ${timeOf(a.starts_at)}`} onClick={() => setMoving(a)}>Reschedule</button>}
+                        <button className="small" aria-label={`Cancel ${a.patient_name}'s appointment at ${timeOf(a.starts_at)}`}
+                          onClick={() => { setCancelling(a.id); setReason(""); }}>Cancel</button>
                       </>
                     )}
                   </td>
@@ -97,7 +112,7 @@ export default function Appointments({ canManage, canRecord, canDelay }: Props) 
 
       {cancelling && (
         <div className="panel">
-          <h2>Cancel appointment</h2>
+          <h2>{cancellingRow ? `Cancel ${cancellingRow.patient_name}'s appointment at ${timeOf(cancellingRow.starts_at)}` : "Cancel appointment"}</h2>
           <label>Reason
             <input value={reason} maxLength={200} onChange={(e) => setReason(e.target.value)} placeholder="e.g. patient called to cancel" />
           </label>
@@ -113,7 +128,8 @@ export default function Appointments({ canManage, canRecord, canDelay }: Props) 
         <div className="panel">
           <h2>Reschedule {moving.patient_name}</h2>
           <p className="muted">Same doctor: {moving.doctor_name}. Reminders are re-planned for the new time.</p>
-          <SlotPicker fixedDoctorId={moving.doctor_id}
+          <SlotPicker fixedDoctorId={moving.doctor_id} actionLabel="Move to"
+            initialDay={new Date(moving.starts_at).toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" })}
             onPick={(_, slot) => act(async () => { await api.reschedule(moving.id, slot.starts_at); setMoving(undefined); })} />
           <button className="link" onClick={() => setMoving(undefined)}>Close</button>
         </div>
@@ -170,7 +186,7 @@ function DelayPanel({ onClose }: { onClose: () => void }) {
             return (
               <li key={`${d.doctor_id}-${s.start}`} className={on ? "on" : undefined}>
                 <span>
-                  <strong>{d.doctor_name}</strong> <span className="muted">· {d.department_name} · {s.off_schedule ? "outside today's schedule" : `${s.start}–${s.end}`}</span>
+                  <strong>{d.doctor_name}</strong> <span className="muted">· {d.department_name} · {s.off_schedule ? "outside today's schedule" : `${twelveHour(s.start)}–${twelveHour(s.end)}`}</span>
                   <span className="sub small-text muted">
                     {s.waiting} still to be seen, {s.reachable} can be messaged
                     {s.last_notice && ` · last notice ${timeOf(s.last_notice.at)} (${s.last_notice.delay_minutes} min, sent to ${s.last_notice.sent})`}

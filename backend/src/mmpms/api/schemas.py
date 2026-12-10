@@ -235,8 +235,10 @@ class AuditEntryOut(Out):
     entity_type: str | None
     entity_id: str | None
     patient_id: uuid.UUID | None
+    grant_id: uuid.UUID | None  # set when the action happened under a break-glass grant
     ip: str | None
     details: dict[str, Any]
+    actor_name: str | None = None  # the staff member's name, for staff actors
 
 
 class StaffOut(Out):

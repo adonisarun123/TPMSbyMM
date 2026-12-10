@@ -88,7 +88,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
             <p className="meta">
               <span className="tag mono">{patient.mrn}</span>
               {patient.date_of_birth && <span className="tag">Born {dateOf(patient.date_of_birth)} · {ageOf(patient.date_of_birth)}</span>}
-              <span className="tag cap">{patient.sex === "unknown" ? "Sex not stated" : patient.sex}</span>
+              <span className="tag">{SEX_LABELS[patient.sex] ?? patient.sex}</span>
               <span className="tag">Messages in {patient.preferred_language === "hi" ? "Hindi" : "English"}</span>
             </p>
           </div>
@@ -101,7 +101,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
           {canManage && <button className="primary" onClick={() => setBooking(true)}><CalendarPlus aria-hidden="true" />Book appointment</button>}
         </div>
       </header>
-      {merging && <MergePanel patientId={patient.id} patientName={patient.full_name} onClose={() => setMerging(false)}
+      {merging && <MergePanel patientId={patient.id} patientName={`${patient.full_name} (${patient.mrn})`} onClose={() => setMerging(false)}
         onMerged={(keptId) => { setMerging(false); navigate(`/patients/${keptId}`); }} />}
       {error && <Alert>{error}</Alert>}
       {notice && <Alert tone="ok">{notice}</Alert>}
@@ -141,7 +141,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
                 <span className="muted">{c.relation}{c.is_primary ? " · primary" : ""}{c.verified ? " · verified" : ""}</span>
               </div>
               {canCall && (
-                <button className="small" onClick={() => act(() => api.startCall(patient.id, c.contact_point_id),
+                <button className="small" aria-label={`Call ${c.phone_masked}`} onClick={() => act(() => api.startCall(patient.id, c.contact_point_id),
                   "Calling your phone first. Pick up and you'll be connected to the patient.")}>Call</button>
               )}
               {CONSENT_ROWS.map(({ channel, purpose, label }) => (
@@ -149,10 +149,13 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
                   <span>{label}</span>
                   <span className={granted(channel, purpose) ? "chip confirmed" : "chip cancelled"}>{granted(channel, purpose) ? "on" : "off"}</span>
                   {canManage && (
-                    <button className="small" onClick={() => act(() => api.recordConsent(patient.id, {
-                      contact_point_id: c.contact_point_id, channel, purpose,
-                      action: granted(channel, purpose) ? "withdrawn" : "granted", source: "phone",
-                    }), "Consent recorded.")}>{granted(channel, purpose) ? "Withdraw" : "Record consent"}</button>
+                    <button className="small"
+                      aria-label={`${granted(channel, purpose) ? "Withdraw" : "Record"} consent: ${label}, ${c.phone_masked}`}
+                      onClick={() => act(() => api.recordConsent(patient.id, {
+                        contact_point_id: c.contact_point_id, channel, purpose,
+                        action: granted(channel, purpose) ? "withdrawn" : "granted", source: "phone",
+                      }), granted(channel, purpose) ? `Consent withdrawn: ${label}.` : `Consent recorded: ${label}.`)}>
+                      {granted(channel, purpose) ? "Withdraw" : "Record consent"}</button>
                   )}
                 </div>
               ))}
@@ -237,7 +240,7 @@ function CorrectPanel({ patient, onClose, onSaved }: { patient: Detail; onClose:
         <label>Date of birth<input type="date" value={dob} onChange={(e) => setDob(e.target.value)} /></label>
         <label>Sex
           <select value={sex} onChange={(e) => setSex(e.target.value)}>
-            {["female", "male", "other", "unknown"].map((s) => <option key={s} value={s}>{s}</option>)}
+            {["female", "male", "other", "unknown"].map((s) => <option key={s} value={s}>{s === "unknown" ? "Not stated" : SEX_LABELS[s]}</option>)}
           </select>
         </label>
         <label>Messages in
@@ -302,8 +305,10 @@ function DataRequestPanel({ patient, onClose, onLogged }: {
   );
 }
 
+const SEX_LABELS: Record<string, string> = { female: "Female", male: "Male", other: "Other", unknown: "Sex not stated" };
+
 function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: () => void }) {
-  const [reason, setReason] = useState("emergency_treatment");
+  const [reason, setReason] = useState(""); // no default: the reason is recorded and reviewed, so it must be chosen
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
   const [needsSignIn, setNeedsSignIn] = useState(false);
@@ -327,7 +332,8 @@ function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: ()
         <p className="muted">Access is granted straight away, the privacy officer is told immediately, and your use is reviewed afterwards. Every view is logged.</p>
         {error && <Alert>{error}</Alert>}
         <label>Reason
-          <select value={reason} onChange={(e) => setReason(e.target.value)}>
+          <select value={reason} required onChange={(e) => setReason(e.target.value)}>
+            <option value="" disabled>Choose a reason…</option>
             {Object.entries(REASONS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
           </select>
         </label>
@@ -341,7 +347,7 @@ function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: ()
           </div>
         ) : (
           <div className="row-actions">
-            <button className="danger" disabled={text.trim().length < 5} onClick={submit}>Open record for 30 minutes</button>
+            <button className="danger" disabled={!reason || text.trim().length < 5} onClick={submit}>Open record for 30 minutes</button>
           </div>
         )}
       </div>
@@ -349,12 +355,23 @@ function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: ()
   );
 }
 
+type Found = { id: string; mrn: string; full_name: string; date_of_birth: string | null };
+
 function MergePanel({ patientId, patientName, onClose, onMerged }: {
   patientId: string; patientName: string; onClose: () => void; onMerged: (keptId: string) => void;
 }) {
   const [q, setQ] = useState("");
-  const [results, setResults] = useState<{ id: string; mrn: string; full_name: string; date_of_birth: string | null }[]>([]);
+  const [results, setResults] = useState<Found[]>();
+  const [keep, setKeep] = useState<Found>();
+  const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+
+  async function merge() {
+    if (!keep) return;
+    setError(undefined);
+    setBusy(true);
+    try { await api.mergePatient(patientId, keep.id); onMerged(keep.id); } catch (err) { setError(errorText(err)); } finally { setBusy(false); }
+  }
 
   return (
     <div className="panel">
@@ -363,24 +380,35 @@ function MergePanel({ patientId, patientName, onClose, onMerged }: {
       {error && <Alert>{error}</Alert>}
       <form className="search" onSubmit={async (e) => {
         e.preventDefault();
+        setKeep(undefined);
         try { setResults((await api.searchPatients(q.trim())).filter((r) => r.id !== patientId)); } catch (err) { setError(errorText(err)); }
       }}>
         <input aria-label="Find the record to keep" placeholder="Name, hospital number or mobile number" value={q}
           minLength={2} required onChange={(e) => setQ(e.target.value)} />
         <button className="primary">Find</button>
       </form>
-      <ul className="pick">
-        {results.map((r) => (
-          <li key={r.id}>
-            <button onClick={async () => {
-              try { await api.mergePatient(patientId, r.id); onMerged(r.id); } catch (err) { setError(errorText(err)); }
-            }}>
-              <strong>Keep {r.full_name}</strong><span className="mono">{r.mrn}{r.date_of_birth ? ` · ${dateOf(r.date_of_birth)}` : ""}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
-      <button className="link" onClick={onClose}>Close</button>
+      {results && results.length === 0 && <p className="muted">No other record matches. Try the hospital number.</p>}
+      {results && results.length > 0 && (
+        <ul className="pick" aria-label="Records to keep">
+          {results.map((r) => (
+            <li key={r.id}>
+              <button type="button" aria-pressed={keep?.id === r.id} className={keep?.id === r.id ? "on" : undefined} onClick={() => setKeep(r)}>
+                <span className="avatar sm" aria-hidden="true">{initials(r.full_name)}</span>
+                <span className="who-text"><strong>{r.full_name}</strong><span className="mono">{r.mrn}{r.date_of_birth ? ` · born ${dateOf(r.date_of_birth)}` : ""}</span></span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {keep && (
+        <p className="hint warn"><GitMerge aria-hidden="true" /><span>
+          <strong>{patientName}</strong>'s appointments, messages, calls and phone numbers will move to <strong>{keep.full_name} ({keep.mrn})</strong>,
+          and this record will be closed. This can't be undone from the PMS.</span></p>
+      )}
+      <div className="row-actions">
+        {keep && <button className="danger" disabled={busy} onClick={merge}>Merge into {keep.mrn}</button>}
+        <button className="secondary" onClick={onClose}>Cancel</button>
+      </div>
     </div>
   );
 }
@@ -410,7 +438,7 @@ function SendPanel({ patient, onClose, onSent }: { patient: Detail; onClose: () 
   // Start from the channels this phone agreed to; WhatsApp first.
   useEffect(() => {
     setChannels(template ? template.channels.filter(agreed).slice(0, 1) : []);
-    setAppointmentId("");
+    setAppointmentId(template?.needs_appointment && appointments.length === 1 ? appointments[0].id : "");
   }, [key, contactId]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setPreview(undefined); setError(undefined); }, [key, contactId, channels, appointmentId]);
 

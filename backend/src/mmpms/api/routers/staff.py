@@ -428,7 +428,7 @@ def mark_done(message_id: uuid.UUID, principal: StaffPrincipal = Depends(staff_w
 @router.get("/audit", response_model=list[AuditEntryOut])
 def audit_log(patient_id: uuid.UUID | None = None, actor_id: str | None = None, action: str | None = None,
               limit: int = Query(default=100, le=500), principal: StaffPrincipal = Depends(staff_with(READ_AUDIT)),
-              db: Session = DbSession) -> list[AuditLog]:
+              db: Session = DbSession) -> list[AuditEntryOut]:
     query = select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)
     if patient_id:
         query = query.where(AuditLog.patient_id == patient_id)
@@ -439,7 +439,18 @@ def audit_log(patient_id: uuid.UUID | None = None, actor_id: str | None = None, 
     rows = list(db.scalars(query))
     audit.record(db, Actor.staff(principal.id), "audit.searched",
                  details={"patient_id": str(patient_id) if patient_id else None, "results": len(rows)})
-    return rows
+    staff_ids = set()
+    for row in rows:
+        if row.actor_type == "staff" and row.actor_id:
+            try:
+                staff_ids.add(uuid.UUID(row.actor_id))
+            except ValueError:
+                pass
+    names = {str(i): name for i, name in db.execute(
+        select(StaffUser.id, StaffUser.full_name).where(StaffUser.id.in_(staff_ids))).tuples()} if staff_ids else {}
+    return [AuditEntryOut.model_validate(row).model_copy(
+        update={"actor_name": names.get(row.actor_id) if row.actor_type == "staff" and row.actor_id else None})
+        for row in rows]
 
 
 @router.get("/staff", response_model=list[StaffOut])

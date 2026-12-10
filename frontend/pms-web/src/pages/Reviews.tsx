@@ -77,9 +77,11 @@ export default function Reviews() {
                   <div className="card-foot">
                     <input className="grow" aria-label={`Review note for ${g.staff_name}'s access`} placeholder="Note (optional)" value={notes[g.id] ?? ""}
                       maxLength={1000} onChange={(e) => setNotes({ ...notes, [g.id]: e.target.value })} />
-                    <button className="small primary" disabled={busy === g.id} onClick={() => review(g.id, "justified")}>
+                    <button className="small primary" disabled={busy === g.id} aria-label={`Justified: ${g.staff_name} opening ${g.patient_mrn}`}
+                      onClick={() => review(g.id, "justified")}>
                       <ShieldCheck aria-hidden="true" />Justified</button>
-                    <button className="small danger-outline" disabled={busy === g.id} onClick={() => review(g.id, "not_justified")}>
+                    <button className="small danger-outline" disabled={busy === g.id} aria-label={`Not justified: ${g.staff_name} opening ${g.patient_mrn}`}
+                      onClick={() => review(g.id, "not_justified")}>
                       <ShieldX aria-hidden="true" />Not justified</button>
                   </div>
                 )}

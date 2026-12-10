@@ -83,6 +83,8 @@ export type AuditEntry = {
   id: number; occurred_at: string; actor_type: string; actor_id: string | null; action: string;
   entity_type: string | null; entity_id: string | null; patient_id: string | null; ip: string | null;
   details: Record<string, unknown>;
+  grant_id: string | null; // set when the action happened under a break-glass grant
+  actor_name: string | null;
 };
 export type StaffMember = { id: string; email: string; full_name: string; role: Role; is_active: boolean };
 export type DataRequestKind = "access" | "correction" | "erasure" | "grievance";

@@ -533,6 +533,16 @@ def test_break_glass_needs_a_fresh_sign_in_and_expires(client):
     assert client.get(f"/api/patients/{patient['id']}", headers=headers).status_code == 403
 
 
+def test_the_audit_log_shows_who_and_which_views_were_under_break_glass(client):
+    patient, headers = _sensitive_patient(client)
+    grant = client.post(f"/api/patients/{patient['id']}/break-glass", headers=headers,
+                        json={"reason_code": "patient_on_line", "reason_text": "Patient asking about tomorrow's visit"})
+    assert client.get(f"/api/patients/{patient['id']}", headers=headers).status_code == 200
+    auditor = staff_headers(client, "AUDITOR")
+    entries = client.get("/api/audit", params={"action": "patient.viewed"}, headers=auditor).json()
+    assert [(e["grant_id"], e["actor_name"]) for e in entries] == [(grant.json()["id"], "Aarti Agent")]
+
+
 def test_break_glass_is_reviewed_and_the_grant_cannot_be_rewritten(client):
     patient, headers = _sensitive_patient(client)
     grant = client.post(f"/api/patients/{patient['id']}/break-glass", headers=headers,

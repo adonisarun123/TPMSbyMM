@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { CalendarX2, ChevronLeft, ChevronRight, Moon, Sun, Sunset } from "lucide-react";
-import { api, Department, Doctor, errorText, Slot, today } from "../api";
+import { CalendarX2, Check, ChevronLeft, ChevronRight, Moon, Sun, Sunset } from "lucide-react";
+import { api, dateOf, Department, Doctor, errorText, Slot, today } from "../api";
 import { Alert, Empty } from "../ui";
 
 const PARTS = [
@@ -18,14 +18,20 @@ function shiftDay(day: string, days: number): string {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-// Department -> doctor -> day -> slot. Used for new bookings and for rescheduling.
-export default function SlotPicker({ fixedDoctorId, onPick }: { fixedDoctorId?: string; onPick: (doctorId: string, slot: Slot) => void }) {
+// Department -> doctor -> day -> slot. Used for new bookings and for rescheduling. Choosing a time only
+// selects it; the booking happens on the button below, so a slip of the mouse books nothing.
+export default function SlotPicker({ fixedDoctorId, initialDay, actionLabel = "Book", onPick }: {
+  fixedDoctorId?: string; initialDay?: string; actionLabel?: string;
+  onPick: (doctorId: string, slot: Slot) => Promise<unknown> | void;
+}) {
   const [departments, setDepartments] = useState<Department[]>([]);
   const [doctors, setDoctors] = useState<Doctor[]>([]);
   const [departmentId, setDepartmentId] = useState("");
   const [doctorId, setDoctorId] = useState(fixedDoctorId ?? "");
-  const [day, setDay] = useState(today());
+  const [day, setDay] = useState(initialDay && initialDay > today() ? initialDay : today());
   const [slots, setSlots] = useState<Slot[]>();
+  const [chosen, setChosen] = useState<Slot>();
+  const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string>();
 
   useEffect(() => {
@@ -36,8 +42,15 @@ export default function SlotPicker({ fixedDoctorId, onPick }: { fixedDoctorId?: 
   }, [departmentId]);
   useEffect(() => {
     setSlots(undefined);
+    setChosen(undefined);
     if (doctorId && day) api.slots(doctorId, day).then(setSlots).catch((e) => setError(errorText(e)));
   }, [doctorId, day]);
+
+  async function confirm() {
+    if (!chosen) return;
+    setSaving(true);
+    try { await onPick(doctorId, chosen); } finally { setSaving(false); }
+  }
 
   const groups = PARTS.map((part, i) => ({
     ...part,
@@ -82,11 +95,22 @@ export default function SlotPicker({ fixedDoctorId, onPick }: { fixedDoctorId?: 
         <div key={g.label} className="slot-group" role="group" aria-label={g.label}>
           <span className="slot-group-head"><g.icon aria-hidden="true" />{g.label}<span className="muted">· {g.slots.length} free</span></span>
           <div className="slot-grid">
-            {g.slots.map((s) => <button key={s.starts_at} type="button" className="slot" onClick={() => onPick(doctorId, s)}>{s.local_time}</button>)}
+            {g.slots.map((s) => {
+              const on = chosen?.starts_at === s.starts_at;
+              return <button key={s.starts_at} type="button" className={on ? "slot on" : "slot"} aria-pressed={on}
+                onClick={() => setChosen(on ? undefined : s)}>{s.local_time}</button>;
+            })}
           </div>
         </div>
       )))}
       {doctorId && !slots && !error && <p className="muted">Loading free times…</p>}
+      {chosen && (
+        <div className="pick-confirm">
+          <button type="button" className="primary" disabled={saving} onClick={confirm}>
+            <Check aria-hidden="true" />{actionLabel} {chosen.local_time}, {dateOf(chosen.starts_at)}</button>
+          <button type="button" className="secondary" onClick={() => setChosen(undefined)}>Choose another time</button>
+        </div>
+      )}
     </div>
   );
 }

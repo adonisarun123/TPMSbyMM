@@ -1,5 +1,5 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Filter, ScrollText } from "lucide-react";
+import { ChevronDown, ChevronRight, Filter, ScrollText, ShieldAlert } from "lucide-react";
 import { api, AuditEntry, dateOf, errorText, timeOf } from "../api";
 import { Alert, Empty, PageHead } from "../ui";
 
@@ -44,7 +44,7 @@ export default function Audit() {
             <tbody>
               {list.map((r) => {
                 const shown = open === r.id;
-                const hasDetails = Object.keys(r.details ?? {}).length > 0;
+                const hasDetails = Object.keys(r.details ?? {}).length > 0 || !!r.grant_id;
                 return (
                   <Fragment key={r.id}>
                     <tr>
@@ -58,15 +58,20 @@ export default function Audit() {
                       </td>
                       <td className="num muted">{r.id}</td>
                       <td className="num">{timeOf(r.occurred_at)}<span className="sub">{dateOf(r.occurred_at)}</span></td>
-                      <td>{ACTOR_NAMES[r.actor_type] ?? r.actor_type}{r.actor_id && <span className="sub mono" title={r.actor_id}>{r.actor_id.slice(0, 8)}</span>}</td>
-                      <td><span className="code">{r.action}</span></td>
+                      <td>{r.actor_name ?? ACTOR_NAMES[r.actor_type] ?? r.actor_type}
+                        {r.actor_id && <span className="sub mono" title={r.actor_id}>{r.actor_name ? "Staff · " : ""}{r.actor_id.slice(0, 8)}</span>}</td>
+                      <td>
+                        <span className="code">{r.action}</span>
+                        {r.grant_id && <span className="badge warn audit-grant" title={`Break-glass grant ${r.grant_id}`}>
+                          <ShieldAlert aria-hidden="true" />Break-glass</span>}
+                      </td>
                       <td>{r.entity_type ?? "—"}{r.entity_id && <span className="sub mono" title={r.entity_id}>{r.entity_id.slice(0, 8)}</span>}</td>
                       <td className="mono">{r.ip ?? "—"}</td>
                     </tr>
                     {shown && (
                       <tr className="details-row">
                         <td />
-                        <td colSpan={6}><pre className="details">{JSON.stringify(r.details, null, 2)}</pre></td>
+                        <td colSpan={6}><pre className="details">{JSON.stringify(r.grant_id ? { grant_id: r.grant_id, ...r.details } : r.details, null, 2)}</pre></td>
                       </tr>
                     )}
                   </Fragment>

@@ -52,7 +52,8 @@ On the booking site, http://localhost:5173:
   *The code appears on the screen.*
 - [ ] 1.3 Enter the code. Fill in the name *Ravi Kumar* and a date of birth, and tick
   **Send reminders on WhatsApp** and the SMS box under it (section 2 needs both). Book.
-  *A confirmation screen.*
+  *A confirmation screen.* Whenever you book Ravi again, use the same name and date of birth: a
+  different date of birth on the same phone makes a separate record, as it would for a family member.
 - [ ] 1.4 Run the outbox command above.
   *The newest row is `booking_confirmation` on `whatsapp`, status `sent`.*
 - [ ] 1.5 Switch the language at the top right to Hindi and go through the first two steps again.
@@ -140,17 +141,22 @@ As **Aarti Agent**:
   *Her record opens. Every consent shows "Off": registering at the desk doesn't record any.*
 - [ ] 5.2 Press **Record consent** next to "WhatsApp reminders" (as if she agreed at the desk).
   *It turns "On".* Without this, she gets no messages at all.
-- [ ] 5.3 **Book appointment** on her record: choose a department, doctor, day and a time.
-  *Times are grouped into morning, afternoon and evening. After booking, it shows on Appointments
-  and a `booking_confirmation` is in the outbox.*
-- [ ] 5.4 On **Appointments**, press **Reschedule** on her booking and pick another time.
-  *The new time shows, and a fresh `booking_confirmation` with the new time is in the outbox.*
+- [ ] 5.3 **Book appointment** on her record: choose a department, doctor and day, click a time, then
+  press **Book** under the times.
+  *Times are grouped into morning, afternoon and evening, and clicking one only selects it. After
+  booking, it shows on Appointments and a `booking_confirmation` is in the outbox.*
+- [ ] 5.4 On **Appointments**, press **Reschedule** on her booking, click another time and press
+  **Move to**.
+  *The picker opens on the appointment's own day. The new time shows, and a fresh
+  `booking_confirmation` with the new time is in the outbox.*
 - [ ] 5.5 Press **Confirm**, then **Cancel** with a reason.
   *The status changes each time. Cancelling sends no message; it stops the pending reminders.*
 - [ ] 5.6 On her record, **Correct details**: change the spelling of her name, giving a reason.
-  *The new name shows; the timeline records the correction.*
-- [ ] 5.7 On her record, **Send message**: pick a template, **Preview**, then send.
-  *The preview shows the wording with her details filled in; the outbox shows the message.*
+  *The new name shows. The change and its reason are in the audit log (section 10), not the timeline.*
+- [ ] 5.7 On her record, **Send message**: pick a template, **Preview**, then send. Reminder-type
+  templates need an upcoming appointment; if hers has passed, use a patient booked for later.
+  *If there's only one upcoming appointment it's picked for you. The preview shows the wording with
+  the details filled in; the outbox shows the message.*
 
 As **Deepak Desk** (front desk):
 
@@ -165,8 +171,10 @@ As **Deepak Desk** (front desk):
 As **Suresh Supervisor**:
 
 - [ ] 5.10 Register a second *Ravi Kumar* with another number, then on one of the two records use
-  **Merge duplicate** to merge it into the other.
-  *You land on the kept record, which now has both phones.*
+  **Merge duplicate**: search for the other's hospital number, click it, read the warning, and press
+  **Merge into P…**.
+  *Nothing merges until that last button. You land on the kept record, which now has both phones
+  and both histories.*
 
 ## 6. Phone calls
 
@@ -195,7 +203,8 @@ As **Suresh Supervisor**:
 - [ ] 7.1 As **Aarti Agent**, book Meera Shah into **Psychiatry** with Dr. Sameer Joshi.
   *On Appointments the row shows "Restricted" instead of the doctor and department.*
 - [ ] 7.2 Open Meera's record.
-  *It's locked. You're asked for a reason to open it in an emergency ("break glass").*
+  *It's locked. You're asked for a reason to open it in an emergency ("break glass"). No reason is
+  chosen for you, and the button stays off until you choose one and write a note.*
 - [ ] 7.3 Choose a reason, write a note, and open it.
   *The record opens, for 30 minutes. If you're asked to sign in again, sign out and back in as Aarti
   and repeat.*
@@ -222,13 +231,15 @@ As **Suresh Supervisor**:
 
 As **Anita Admin**:
 
-- [ ] 9.1 **Staff → Add staff member**: add an agent with a made-up email.
+- [ ] 9.1 **Staff → Add staff member**: add an agent with a made-up but ordinary-looking email, such
+  as kavya@cityhospital.example.in. (Addresses ending in `.local` or `.test` are refused as reserved.)
   *They're in the list as "Never signed in", and in the PMS sign-in list.*
 - [ ] 9.2 **Disable** them.
   *They're marked disabled and are gone from the sign-in list. Enable them again.*
-- [ ] 9.3 **Departments and doctors**: rename a department's public name and save. Open a doctor's
+- [ ] 9.3 **Departments and doctors**: change a department's public name and save. Open a doctor's
   **Hours**, add a block and save.
-  *The booking site offers the new hours.*
+  *Messages now use the new public name (the booking site lists departments by their own name).
+  The booking site offers the new hours.* Put both back afterwards.
 - [ ] 9.4 **Message templates → New template**: give it a key, write a WhatsApp wording, tick who may
   send it by hand (say, Agents), save it as a draft, then **Send for review**.
   *It shows under "Being worked on" as "Waiting for review".*
@@ -242,8 +253,9 @@ As **Anita Admin**:
 - [ ] 10.1 As **Suresh Supervisor**, open **Reports** and try 7, 30 and 90 days.
   *Counts of calls, messages and appointments for the period; no patient names.*
 - [ ] 10.2 As **Ishaan Auditor**, open **Audit log**, filter on the action `patient.viewed`.
-  *Every time someone opened a record today, including the break-glass access from section 7.
-  Click the arrow on a row to see its details.*
+  *Every time someone opened a record, with the staff member's name. The view from section 7 has a
+  "Break-glass" badge. Click the arrow on a row to see its details.* Locally each view appears twice,
+  because React loads every page twice in development; a deployed build records it once.
 
 ## When you're done
 

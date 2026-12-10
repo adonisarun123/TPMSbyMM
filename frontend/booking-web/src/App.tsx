@@ -335,7 +335,7 @@ function PhoneCheck({ t, lang, purpose, onVerified }: {
   return (
     <section>
       <h1>{t.phoneTitle}</h1>
-      <p className="muted">{t.phoneHelp}</p>
+      <p className="muted">{purpose === "manage" ? t.manageHelp : t.phoneHelp}</p>
       {error && <p className="error" role="alert">{error}</p>}
       {!challenge ? (
         <form onSubmit={send} className="form">
@@ -516,7 +516,7 @@ function Manage({ t, lang }: { t: Strings; lang: Lang }) {
               <strong>{t[channel]}</strong>
               <span className="muted">{isOn(channel) ? t.on : t.off}</span>
             </div>
-            <button className="secondary" onClick={async () => {
+            <button className="secondary" aria-label={`${isOn(channel) ? t.turnOff : t.turnOn}: ${t[channel]}`} onClick={async () => {
               try { setConsents(await api.changeConsent(token, channel, isOn(channel) ? "withdrawn" : "granted")); }
               catch (e) { setError(message(e)); }
             }}>{isOn(channel) ? t.turnOff : t.turnOn}</button>
@@ -531,7 +531,9 @@ function Manage({ t, lang }: { t: Strings; lang: Lang }) {
               <strong>{channel === "whatsapp" ? t.followUpWhatsApp : t.followUpSms}</strong>
               <span className="muted">{isOn(channel, "follow_up_care") ? t.on : t.off}</span>
             </div>
-            <button className="secondary" onClick={async () => {
+            <button className="secondary"
+              aria-label={`${isOn(channel, "follow_up_care") ? t.turnOff : t.turnOn}: ${channel === "whatsapp" ? t.followUpWhatsApp : t.followUpSms}`}
+              onClick={async () => {
               const action = isOn(channel, "follow_up_care") ? "withdrawn" : "granted";
               try { setConsents(await api.changeConsent(token, channel, action, "follow_up_care")); }
               catch (e) { setError(message(e)); }
