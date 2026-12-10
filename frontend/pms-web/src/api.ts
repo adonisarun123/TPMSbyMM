@@ -69,6 +69,7 @@ export type Contact = {
 export type PatientDetail = {
   id: string; mrn: string; full_name: string; date_of_birth: string | null; sex: string;
   preferred_language: string; contacts: Contact[];
+  access_seconds_left: number | null; // set when the record was opened with break-glass access
 };
 export type TimelineItem = { at: string; kind: string; summary: string; details: Record<string, unknown> };
 export type CallTask = {

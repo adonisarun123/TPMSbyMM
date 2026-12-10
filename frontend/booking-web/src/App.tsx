@@ -149,7 +149,8 @@ function BookFlow({ t, lang }: { t: Strings; lang: Lang }) {
         <p className="muted">{t.bookedHelp}</p>
         <dl className="summary">
           <div><dt>{t.stepDoctor}</dt><dd>{booked.doctor_name}</dd></div>
-          <div><dt>{t.stepDepartment}</dt><dd>{booked.department_name}</dd></div>
+          {/* The department just chosen; My bookings shows its public name, as messages do. */}
+          <div><dt>{t.stepDepartment}</dt><dd>{department?.name ?? booked.department_name}</dd></div>
           <div><dt>{t.stepTime}</dt><dd>{formatDay(booked.starts_at, lang)}, {formatTime(booked.starts_at, lang)}</dd></div>
           <div><dt>{t.reference}</dt><dd className="mono">{booked.reference}</dd></div>
         </dl>

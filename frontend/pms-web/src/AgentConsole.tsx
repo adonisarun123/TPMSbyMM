@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
-import { PhoneIncoming } from "lucide-react";
+import { PhoneIncoming, PhoneOff } from "lucide-react";
 import { API_BASE } from "./api";
 import { getToken, onTokenChange } from "./auth";
 
@@ -9,6 +9,7 @@ type Pop = {
   phone_masked: string;
   ivr_choice: string | null;
   patients: { id: string; name: string; mrn: string; next_appointment: { starts_at: string; doctor: string | null; restricted: boolean } | null }[];
+  ended?: boolean;
 };
 
 const LABELS: Record<string, string> = {
@@ -42,9 +43,12 @@ export default function AgentConsole() {
           heartbeat = window.setInterval(() => ws.send(JSON.stringify({ type: "heartbeat" })), 20000);
         } else if (message.type === "presence") {
           setStatus(message.status);
+          // The pop of a finished call stays through wrap-up, then goes once the agent moves on.
+          if (message.status !== "wrap_up") setPop((current) => (current?.ended ? null : current));
         } else if (message.type === "screen_pop") {
           setPop(message);
         } else if (message.type === "call_ended") {
+          setPop((current) => (current && current.call_id === message.call_id ? { ...current, ended: true } : current));
           setNote("Call ended. Wrap-up time has started.");
         } else if (message.type === "missed_call") {
           setNote(message.message);
@@ -89,9 +93,11 @@ export default function AgentConsole() {
       ))}
       {note && <p className="console-note" role="status">{note} <button className="link" onClick={() => setNote(undefined)}>Dismiss</button></p>}
       {pop && (
-        <div className="pop" role="alert">
+        <div className={pop.ended ? "pop ended" : "pop"} role="alert">
           <div className="pop-head">
-            <strong><PhoneIncoming aria-hidden="true" />Call from {pop.phone_masked}</strong>
+            {pop.ended
+              ? <strong><PhoneOff aria-hidden="true" />Call ended · {pop.phone_masked}</strong>
+              : <strong><PhoneIncoming aria-hidden="true" />Call from {pop.phone_masked}</strong>}
             <button className="link" onClick={() => setPop(null)} aria-label="Close">Close</button>
           </div>
           {pop.ivr_choice && <p className="muted">IVR option {pop.ivr_choice}</p>}

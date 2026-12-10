@@ -510,7 +510,9 @@ def test_sensitive_records_need_break_glass(client):
     assert denied.status_code == 403 and denied.json()["error"]["code"] == "restricted_record"
     # Doctors of that department can open it without a grant.
     psychiatrist = staff_headers(client, "DOCTOR", email="psychiatrist@mmpms.local")
-    assert client.get(f"/api/patients/{patient['id']}", headers=psychiatrist).status_code == 200
+    opened = client.get(f"/api/patients/{patient['id']}", headers=psychiatrist)
+    assert opened.status_code == 200
+    assert opened.json()["access_seconds_left"] is None  # no grant, so no time limit to show
 
 
 def test_break_glass_needs_a_fresh_sign_in_and_expires(client):
@@ -523,10 +525,16 @@ def test_break_glass_needs_a_fresh_sign_in_and_expires(client):
     headers = staff_headers(client, "AGENT")  # sign in again
     granted = client.post(f"/api/patients/{patient['id']}/break-glass", headers=headers, json=reason)
     assert granted.status_code == 201, granted.text
-    assert client.get(f"/api/patients/{patient['id']}", headers=headers).status_code == 200
+    opened = client.get(f"/api/patients/{patient['id']}", headers=headers)
+    assert opened.status_code == 200
+    # The record says how long the access has left, so the screen can warn before it runs out.
+    assert opened.json()["access_seconds_left"] == 30 * 60
+    timeutil.clock.advance(timedelta(minutes=12))
+    reopened = client.get(f"/api/patients/{patient['id']}", headers=headers)
+    assert reopened.json()["access_seconds_left"] == 18 * 60
     with session_scope() as session:
-        view = session.scalars(select(AuditLog).where(AuditLog.action == "patient.viewed")).one()
-        assert str(view.grant_id) == granted.json()["id"]
+        views = session.scalars(select(AuditLog).where(AuditLog.action == "patient.viewed")).all()
+        assert [str(v.grant_id) for v in views] == [granted.json()["id"]] * 2  # both views carry the grant
 
     timeutil.clock.advance(timedelta(minutes=31))
     headers = staff_headers(client, "AGENT")

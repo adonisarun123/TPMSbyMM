@@ -149,6 +149,9 @@ class PatientDetailOut(BaseModel):
     sex: str
     preferred_language: str
     contacts: list[ContactOut]
+    # Set when this record is restricted and the viewer opened it with break-glass access. Seconds, not a
+    # time of day, so a screen whose clock is off still closes the record when the server does.
+    access_seconds_left: int | None = None
 
 
 class TimelineItemOut(BaseModel):

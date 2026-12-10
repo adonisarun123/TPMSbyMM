@@ -35,5 +35,6 @@ def public_appointment(session: Session, appointment: Appointment) -> PublicAppo
     return PublicAppointmentOut(
         id=appointment.id, reference=str(appointment.id)[:8].upper(), starts_at=appointment.starts_at,
         ends_at=appointment.ends_at, status=appointment.status, doctor_name=doctor.full_name,
-        department_name=department.name, patient_first_name=patient.full_name.split()[0],
+        # The public name, as in messages: anyone holding a shared phone can open My bookings.
+        department_name=department.public_name, patient_first_name=patient.full_name.split()[0],
     )

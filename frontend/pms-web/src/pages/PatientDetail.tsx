@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import {
   api, ApiError, CallRow, DataRequestKind, dateOf, dateTimeOf, errorText, PatientDetail as Detail, SendOptions,
-  TimelineItem,
+  timeOf, TimelineItem,
 } from "../api";
-import { CalendarPlus, FileLock, GitMerge, History, MessageSquareText, PhoneOff, Send, UserPen } from "lucide-react";
+import {
+  CalendarPlus, FileLock, GitMerge, History, MessageSquareText, PhoneOff, Send, ShieldAlert, UserPen,
+} from "lucide-react";
 import { signInAgain } from "../auth";
 import { Alert, Empty, SectionHead } from "../ui";
 import SlotPicker from "./SlotPicker";
@@ -38,6 +40,8 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
   const [timeline, setTimeline] = useState<TimelineItem[]>([]);
   const [calls, setCalls] = useState<CallRow[]>([]);
   const [restricted, setRestricted] = useState(false);
+  const [accessEnded, setAccessEnded] = useState(false);
+  const [accessEnd, setAccessEnd] = useState<number>(); // break-glass access ends then, by this screen's clock
   const [error, setError] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [booking, setBooking] = useState(false);
@@ -48,6 +52,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
     Promise.all([api.patient(id), api.timeline(id), api.patientCalls(id)])
       .then(([p, t, c]) => {
         setRestricted(false);
+        setAccessEnd(p.access_seconds_left == null ? undefined : Date.now() + p.access_seconds_left * 1000);
         setPatient(p);
         setTimeline(t);
         setCalls(c);
@@ -63,6 +68,9 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
       });
   }, [id, navigate]);
   useEffect(load, [load]);
+  useEffect(() => setAccessEnded(false), [id]);
+  // When break-glass access runs out, reload: the record is refused and the restricted screen comes back.
+  const accessRanOut = useCallback(() => { setAccessEnded(true); load(); }, [load]);
 
   async function act(action: () => Promise<unknown>, done?: string) {
     setError(undefined);
@@ -75,7 +83,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
     try { setPlaying({ callId, url: (await api.playRecording(callId)).url }); } catch (e) { setError(errorText(e)); }
   }
 
-  if (restricted) return <BreakGlass patientId={id} onGranted={load} />;
+  if (restricted) return <BreakGlass patientId={id} ended={accessEnded} onGranted={() => { setAccessEnded(false); load(); }} />;
   if (!patient) return <section>{error ? <Alert>{error}</Alert> : <p className="muted">Loading…</p>}</section>;
 
   return (
@@ -101,6 +109,7 @@ export default function PatientDetail({ canManage, canCall, canPlay, canMerge, c
           {canManage && <button className="primary" onClick={() => setBooking(true)}><CalendarPlus aria-hidden="true" />Book appointment</button>}
         </div>
       </header>
+      {accessEnd !== undefined && <AccessNotice end={accessEnd} onEnded={accessRanOut} />}
       {merging && <MergePanel patientId={patient.id} patientName={`${patient.full_name} (${patient.mrn})`} onClose={() => setMerging(false)}
         onMerged={(keptId) => { setMerging(false); navigate(`/patients/${keptId}`); }} />}
       {error && <Alert>{error}</Alert>}
@@ -307,7 +316,31 @@ function DataRequestPanel({ patient, onClose, onLogged }: {
 
 const SEX_LABELS: Record<string, string> = { female: "Female", male: "Male", other: "Other", unknown: "Sex not stated" };
 
-function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: () => void }) {
+// A restricted record opened with break-glass access says so, and when the access ends.
+function AccessNotice({ end, onEnded }: { end: number; onEnded: () => void }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const tick = window.setInterval(() => setNow(Date.now()), 15000);
+    const ended = window.setTimeout(onEnded, Math.max(end - Date.now(), 0) + 1000);
+    return () => { window.clearInterval(tick); window.clearTimeout(ended); };
+  }, [end, onEnded]);
+  const minutes = Math.max(Math.ceil((end - now) / 60000), 0);
+  const soon = minutes <= 5;
+  return (
+    <div className={soon ? "hint warn access-notice" : "hint access-notice"}>
+      <ShieldAlert aria-hidden="true" />
+      <span>
+        <strong>Restricted record, open with emergency access.</strong>{" "}
+        Your access ends at {timeOf(new Date(end).toISOString())}, in {minutes === 1 ? "1 minute" : `${minutes} minutes`}. Every view is logged
+        and reviewed.
+      </span>
+      {/* Announced once, when five minutes are left, not on every tick. */}
+      <span className="sr-only" role="status">{soon ? "Emergency access ends within five minutes." : ""}</span>
+    </div>
+  );
+}
+
+function BreakGlass({ patientId, ended, onGranted }: { patientId: string; ended: boolean; onGranted: () => void }) {
   const [reason, setReason] = useState(""); // no default: the reason is recorded and reviewed, so it must be chosen
   const [text, setText] = useState("");
   const [error, setError] = useState<string>();
@@ -328,6 +361,7 @@ function BreakGlass({ patientId, onGranted }: { patientId: string; onGranted: ()
     <section>
       <div className="panel restricted">
         <h1>Restricted record</h1>
+        {ended && <p className="hint warn"><ShieldAlert aria-hidden="true" /><span>Your emergency access to this record has ended. Open it again only if you still need it for care.</span></p>}
         <p>This patient's record is restricted. If you need it to care for the patient, you can open it now for 30 minutes.</p>
         <p className="muted">Access is granted straight away, the privacy officer is told immediately, and your use is reviewed afterwards. Every view is logged.</p>
         {error && <Alert>{error}</Alert>}

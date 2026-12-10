@@ -128,6 +128,15 @@ def test_patient_cancels_online_and_reminders_stop(client):
         assert set(statuses) == {"cancelled"}
 
 
+def test_my_bookings_uses_the_public_name_of_a_sensitive_department(client):
+    # Anyone holding a shared phone can open My bookings, so it names the department as messages do.
+    booked = book_online(client, doctor="Dr. Sameer Joshi")  # Psychiatry, public name "Wellness Clinic"
+    mine = client.get("/public/my-appointments", headers=booked["headers"]).json()
+    assert [a["department_name"] for a in mine] == ["Wellness Clinic"]
+    general = book_online(client, phone="+919811122233")
+    assert general["response"].json()["department_name"] == "General Medicine"
+
+
 def test_other_phone_cannot_cancel_someone_elses_booking(client):
     appointment_id = book_online(client)["response"].json()["id"]
     stranger = verify_phone(client, "+919811122233")

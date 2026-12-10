@@ -191,10 +191,18 @@ As **Suresh Supervisor**:
   ```
 
   *A pop-up in the PMS shows Ravi Kumar, with a link to his record and his next appointment.*
-- [ ] 6.3 On Ravi's record, press **Call** next to his phone.
+- [ ] 6.3 Simulate the call ending:
+
+  ```powershell
+  Invoke-RestMethod -Method Post -Uri 'http://localhost:8010/webhooks/telephony/completed?token=dev-telephony-webhook-token' -ContentType 'application/json' -Body '{"events": [{"id": "c1-done", "kind": "completed", "call_id": "c1", "from": "+919876543210", "agent_phone": "+919800000002", "status": "completed", "duration": 95}]}'
+  ```
+
+  *The pop-up now says "Call ended" and keeps Ravi's link for wrap-up. Aarti's status is
+  "Wrap-up". Press **End wrap-up**: the pop-up closes and she's Available again.*
+- [ ] 6.4 On Ravi's record, press **Call** next to his phone.
   *"Calling your phone first. Pick up and you'll be connected to the patient." The API window
   logs "MOCK call: ringing agent …".*
-- [ ] 6.4 Leave Aarti's tab open. In a second browser tab, open the PMS, sign in as
+- [ ] 6.5 Leave Aarti's tab open. In a second browser tab, open the PMS, sign in as
   **Suresh Supervisor** and open **Agents**.
   *Aarti shows as Available (or On a call). The page refreshes every 10 seconds.*
 
@@ -206,12 +214,16 @@ As **Suresh Supervisor**:
   *It's locked. You're asked for a reason to open it in an emergency ("break glass"). No reason is
   chosen for you, and the button stays off until you choose one and write a note.*
 - [ ] 7.3 Choose a reason, write a note, and open it.
-  *The record opens, for 30 minutes. If you're asked to sign in again, sign out and back in as Aarti
-  and repeat.*
+  *The record opens, for 30 minutes. A notice at the top says when the access ends, and turns amber
+  in the last five minutes. When it ends, the record closes and the locked screen says so. If you're
+  asked to sign in again, sign out and back in as Aarti and repeat.*
 - [ ] 7.4 Sign in as **Dr. Sameer Joshi** (Psychiatry) and open Meera's record.
   *It opens without asking: he's a doctor in that department.*
 - [ ] 7.5 Sign in as **Ishaan Auditor**, open **Break-glass reviews**.
   *Aarti's access is waiting. Mark it Justified or Not justified; it moves to that tab.*
+- [ ] 7.6 On the booking site, open **My bookings** and sign in with Meera's number.
+  *Her visit shows under "Wellness Clinic", not Psychiatry: anyone holding a shared phone can open
+  this page, so it names the department as messages do.*
 
 ## 8. Patients' own requests (booking site)
 
@@ -238,7 +250,8 @@ As **Anita Admin**:
   *They're marked disabled and are gone from the sign-in list. Enable them again.*
 - [ ] 9.3 **Departments and doctors**: change a department's public name and save. Open a doctor's
   **Hours**, add a block and save.
-  *Messages now use the new public name (the booking site lists departments by their own name).
+  *Messages and My bookings now use the new public name (the booking site's department list keeps
+  their own names, so patients can find them).
   The booking site offers the new hours.* Put both back afterwards.
 - [ ] 9.4 **Message templates → New template**: give it a key, write a WhatsApp wording, tick who may
   send it by hand (say, Agents), save it as a draft, then **Send for review**.

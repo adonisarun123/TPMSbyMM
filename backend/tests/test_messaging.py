@@ -4,10 +4,12 @@ from datetime import timedelta
 from sqlalchemy import select
 
 from mmpms import timeutil
+from mmpms.audit import SYSTEM
 from mmpms.db import session_scope
 from mmpms.models import Appointment, CallTask, Message, ScheduledJob, WebhookEvent
 from mmpms.providers import get_sms, get_whatsapp
 from mmpms.providers.mock import sign
+from mmpms.services import booking
 from tests.conftest import MONDAY_10AM, drain_queue, tick
 from tests.helpers import book_online, slot
 
@@ -43,6 +45,23 @@ def test_confirmation_goes_by_whatsapp_then_sms_if_not_delivered(client):
     with session_scope() as session:
         whatsapp = session.scalars(select(Message).where(Message.channel == "whatsapp")).one()
         assert whatsapp.fallback_state == "sms_sent"
+
+
+def test_cancelling_the_visit_settles_the_sms_check(client):
+    # The SMS check is called off with the visit, so the message must not show as still waiting for one.
+    book_online(client)
+    tick()
+    with session_scope() as session:
+        appointment = session.scalars(select(Appointment)).one()
+        booking.cancel(session, appointment, SYSTEM, "patient called to cancel")
+    timeutil.clock.advance(timedelta(minutes=15))
+    tick()
+    assert _sms_sent() == []
+    with session_scope() as session:
+        whatsapp = session.scalars(select(Message).where(Message.channel == "whatsapp")).one()
+        assert whatsapp.fallback_state == "not_needed"
+        job = session.scalars(select(ScheduledJob).where(ScheduledJob.kind == "fallback_check")).one()
+        assert job.status == "cancelled"
 
 
 def test_dev_outbox_names_the_template(client):

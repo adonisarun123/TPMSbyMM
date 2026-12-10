@@ -73,12 +73,18 @@ def plan_follow_up(session: Session, appointment: Appointment) -> None:
 def cancel_pending(session: Session, appointment_id: uuid.UUID, reason: str,
                    kinds: tuple[str, ...] = ("booking_confirmation", "send_reminder", "fallback_check",
                                              "voice_reminder")) -> None:
-    session.execute(
+    cancelled = session.execute(
         update(ScheduledJob)
         .where(ScheduledJob.appointment_id == appointment_id, ScheduledJob.status == "pending",
                ScheduledJob.kind.in_(kinds))
         .values(status="cancelled", result=reason)
-    )
+        .returning(ScheduledJob.kind, ScheduledJob.message_id)
+    ).all()
+    # A message whose SMS check was cancelled will never get one; don't leave it showing as waiting.
+    waiting = [message_id for kind, message_id in cancelled if kind == "fallback_check" and message_id]
+    if waiting:
+        session.execute(update(Message).where(Message.id.in_(waiting), Message.fallback_state == "pending")
+                        .values(fallback_state="not_needed"))
 
 
 def open_call_task(session: Session, appointment: Appointment, reason: str) -> None:

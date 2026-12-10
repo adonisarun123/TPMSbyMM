@@ -269,6 +269,8 @@ fieldset.checks legend { font-size: 13px; font-weight: 600; padding: 0 4px; colo
 .pop-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .pop-head strong { display: flex; align-items: center; gap: 8px; font-size: 15px; }
 .pop-head strong svg { width: 18px; height: 18px; color: var(--primary); }
+.pop.ended { border-left-color: var(--muted); }
+.pop.ended .pop-head strong svg { color: var(--muted); }
 .pop ul { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 8px; }
 .pop li { padding: 10px 12px; border-radius: var(--radius); background: var(--surface-2); border: 1px solid var(--line); }
 .pop .muted { margin: 4px 0 0; }
@@ -588,6 +590,7 @@ pre.details { margin: 0; font: 12px/1.55 var(--mono); white-space: pre-wrap; ove
 .table.numbers th.num { text-align: right; }
 .table .nowrap { white-space: nowrap; }
 .hint > span { flex: 1; }
+.access-notice, .restricted .hint { margin: 0 0 16px; }
 .hint .small { align-self: center; }
 .scroll-target { scroll-margin-top: 72px; }
 .meta-grid .wide { grid-column: 1 / -1; }

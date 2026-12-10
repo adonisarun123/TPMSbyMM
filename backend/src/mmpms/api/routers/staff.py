@@ -39,6 +39,7 @@ from mmpms.auth import StaffPrincipal
 from mmpms.config import get_settings
 from mmpms.errors import BadRequest, Conflict, NotFound
 from mmpms.models import (
+    AccessGrant,
     Appointment,
     AuditLog,
     CallTask,
@@ -175,9 +176,12 @@ def patient_detail(patient_id: uuid.UUID, principal: StaffPrincipal = Depends(st
         ))
     audit.record(db, Actor.staff(principal.id), "patient.viewed", entity_type="patient", entity_id=patient.id,
                  patient_id=patient.id, grant_id=grant_id)
+    grant = db.get(AccessGrant, grant_id) if grant_id else None
+    seconds_left = max(int((grant.expires_at - timeutil.now()).total_seconds()), 0) if grant else None
     return PatientDetailOut(id=patient.id, mrn=patient.mrn, full_name=patient.full_name,
                             date_of_birth=patient.date_of_birth, sex=patient.sex,
-                            preferred_language=patient.preferred_language, contacts=contacts)
+                            preferred_language=patient.preferred_language, contacts=contacts,
+                            access_seconds_left=seconds_left)
 
 
 @router.get("/patients/{patient_id}/timeline", response_model=list[TimelineItemOut])
