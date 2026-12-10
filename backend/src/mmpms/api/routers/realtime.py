@@ -2,7 +2,7 @@
 
 The browser connects to /ws/agent and sends its access token in the first message (never in the
 URL, which would end up in load balancer logs). The socket closes when the token expires unless
-the client has sent a fresh one. Every api task subscribes to the Valkey "agent-events" channel and
+the client has sent a fresh one. Every api task subscribes to the Valkey events channel and
 forwards each event to the sockets it holds, so it doesn't matter which task an agent connected to.
 """
 
@@ -61,7 +61,7 @@ class Hub:
             try:
                 client = aioredis.Redis.from_url(get_settings().valkey_url, decode_responses=True)
                 async with client.pubsub() as pubsub:
-                    await pubsub.subscribe(presence.CHANNEL)
+                    await pubsub.subscribe(presence.channel())
                     async for item in pubsub.listen():
                         if item.get("type") == "subscribe":
                             self.listening = True

@@ -54,7 +54,7 @@ def test_inbound_call_pops_the_patient_for_the_agent_who_answers(client):
     book_online(client)
     agent = staff_id("agent@mmpms.local")
     pubsub = presence.valkey().pubsub()
-    pubsub.subscribe(presence.CHANNEL)
+    pubsub.subscribe(presence.channel())
     pubsub.get_message(timeout=1)  # subscription confirmation
 
     call_event(client, "incoming", call_id="c1", **{"from": PATIENT_PHONE, "ivr": "1"})
@@ -733,6 +733,19 @@ def test_disabled_agent_socket_is_closed_even_if_the_client_stays_silent():
         get_settings().ws_recheck_seconds = 30
 
 
+def test_each_valkey_database_has_its_own_events_channel(monkeypatch):
+    # Pub/sub is shared by every database on a Valkey server, so the tests (db 1) and a local dev
+    # server (db 0) would otherwise receive each other's events.
+    from mmpms.config import get_settings
+
+    settings = get_settings()
+    server = settings.valkey_url.rsplit("/", 1)[0]
+    monkeypatch.setattr(settings, "valkey_url", f"{server}/3")
+    assert presence.channel() == "agent-events:3"
+    monkeypatch.setattr(settings, "valkey_url", server)
+    assert presence.channel() == "agent-events:0"
+
+
 def test_a_supervisor_gets_their_own_presence_change_once():
     import asyncio
     from types import SimpleNamespace
@@ -751,7 +764,7 @@ def test_a_supervisor_gets_their_own_presence_change_once():
     supervisor = SimpleNamespace(id=presence.uuid.uuid4(), role=Role.SUPERVISOR)
     hub.add(supervisor, socket)
     pubsub = presence.valkey().pubsub()
-    pubsub.subscribe(presence.CHANNEL)
+    pubsub.subscribe(presence.channel())
     pubsub.get_message(timeout=1)  # subscription confirmation
     presence.set_status(supervisor.id, "available")
     published = [m for m in (pubsub.get_message(timeout=1) for _ in range(3)) if m and m["type"] == "message"]

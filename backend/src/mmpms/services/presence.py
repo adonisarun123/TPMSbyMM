@@ -11,8 +11,8 @@ Keys:
   presence:started_at  string when this Valkey started tracking; after a restart the sweep waits
                               one heartbeat interval so agents can check in again first
   presence:leg:<call>:<staff>  string when the provider started ringing that agent (kept an hour)
-Real-time events go out on the "agent-events" channel to every api task, which forwards them to the
-right WebSockets.
+Real-time events go out on the "agent-events:<db>" channel (see channel()) to every api task, which
+forwards them to the right WebSockets.
 """
 
 import json
@@ -22,6 +22,7 @@ from functools import lru_cache
 from typing import Any
 
 import redis
+from redis.connection import parse_url
 
 from mmpms import timeutil
 from mmpms.config import get_settings
@@ -34,7 +35,7 @@ HEARTBEAT = "presence:heartbeat"
 WRAP_UP = "presence:wrap_up"
 STARTED = "presence:started_at"
 LEG = "presence:leg:"  # + provider call id + staff id -> when the provider started ringing them
-CHANNEL = "agent-events"
+CHANNEL = "agent-events"  # the prefix; channel() adds the database number
 STATUSES = ("available", "busy", "wrap_up", "away", "offline")
 AGENT_SETTABLE = ("available", "away")
 RESTART_GRACE_SECONDS = 30
@@ -49,10 +50,17 @@ def _now() -> float:
     return timeutil.now().timestamp()
 
 
+def channel() -> str:
+    """The pub/sub channel for real-time events. Pub/sub is shared by every database on a Valkey
+    server, so the name carries the database in use: the tests (db 1) and a local dev server (db 0)
+    on one Valkey don't receive each other's events. In AWS each environment has its own Valkey."""
+    return f"{CHANNEL}:{parse_url(get_settings().valkey_url).get('db', 0)}"
+
+
 def publish(payload: dict[str, Any], staff_id: uuid.UUID | None = None, supervisors: bool = False) -> None:
     """Send a real-time event to one agent's sockets, every supervisor's, or both (each socket once)."""
     message = {"staff_id": str(staff_id) if staff_id else None, "supervisors": supervisors, "payload": payload}
-    valkey().publish(CHANNEL, json.dumps(message, default=str))
+    valkey().publish(channel(), json.dumps(message, default=str))
 
 
 def get_status(staff_id: uuid.UUID) -> str:
