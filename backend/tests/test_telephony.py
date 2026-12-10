@@ -1,8 +1,10 @@
 import json
 import threading
+import time
 from datetime import timedelta
 
 import pytest
+from fastapi import WebSocketDisconnect
 from fastapi.testclient import TestClient
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -623,20 +625,54 @@ def test_presence_sweep_waits_after_a_valkey_restart():
     assert presence.get_status(agent) == "available"
 
 
+def _wait_for_the_event_listener() -> None:
+    """The app subscribes to Valkey in the background as it starts; an event published before that
+    is lost, so a test that needs one delivered waits for the subscription first."""
+    from mmpms.api.routers.realtime import hub
+
+    deadline = time.monotonic() + 5
+    while not hub.listening:
+        assert time.monotonic() < deadline, "the app never subscribed to the agent events"
+        time.sleep(0.02)
+
+
+def _messages_until(ws, stop, seconds: float = 8) -> list[dict]:
+    """What the agent socket receives until `stop(message)` is true or the server closes it (a close
+    comes back as {"closed": code, "reason": reason}). The agent's own "away" from connecting may come
+    first, depending on when it reaches the app. Reads in a thread, so a silent socket fails the test
+    after `seconds` instead of hanging it."""
+    received: list[dict] = []
+
+    def read() -> None:
+        while True:
+            try:
+                message = ws.receive_json()
+            except WebSocketDisconnect as closed:
+                received.append({"closed": closed.code, "reason": closed.reason})
+                return
+            received.append(message)
+            if stop(message):
+                return
+
+    reader = threading.Thread(target=read, daemon=True)
+    reader.start()
+    reader.join(timeout=seconds)
+    return list(received)
+
+
 def test_agent_websocket_signs_in_and_receives_presence_changes():
     with TestClient(create_app()) as client:
+        _wait_for_the_event_listener()
         token = staff_headers(client, "AGENT")["Authorization"].split()[1]
         with client.websocket_connect("/ws/agent") as ws:
             ws.send_json({"type": "auth", "token": token})
             hello = ws.receive_json()
             assert hello["type"] == "hello" and hello["status"] == "away"
             ws.send_json({"type": "status", "status": "available"})
-            received: list[dict] = []
-            reader = threading.Thread(target=lambda: received.append(ws.receive_json()), daemon=True)
-            reader.start()
-            reader.join(timeout=5)
-            assert received and received[0] == {"type": "presence", "staff_id": received[0]["staff_id"],
-                                                "status": "available"}
+            received = _messages_until(ws, lambda m: m.get("status") == "available")
+            assert received and received[-1] == {"type": "presence", "staff_id": received[-1]["staff_id"],
+                                                 "status": "available"}
+            assert [m["status"] for m in received[:-1]] in ([], ["away"])
 
 
 def test_websocket_refuses_without_a_token_and_for_doctors():
@@ -682,6 +718,7 @@ def test_disabled_agent_socket_is_closed_even_if_the_client_stays_silent():
     get_settings().ws_recheck_seconds = 1
     try:
         with TestClient(create_app()) as client:
+            _wait_for_the_event_listener()
             token = staff_headers(client, "AGENT")["Authorization"].split()[1]
             with client.websocket_connect("/ws/agent") as ws:
                 ws.send_json({"type": "auth", "token": token})
@@ -689,19 +726,9 @@ def test_disabled_agent_socket_is_closed_even_if_the_client_stays_silent():
                 with session_scope() as session:
                     agent = session.scalars(select(StaffUser).where(StaffUser.email == "agent@mmpms.local")).one()
                     agent.is_active = False
-                outcome: list[str] = []
-
-                def wait_for_close() -> None:
-                    try:
-                        ws.receive_json()
-                        outcome.append("message")
-                    except Exception:  # noqa: BLE001 - closed by the server
-                        outcome.append("closed")
-
-                reader = threading.Thread(target=wait_for_close, daemon=True)
-                reader.start()
-                reader.join(timeout=8)
-                assert outcome == ["closed"]
+                received = _messages_until(ws, lambda m: False)
+                assert received and received[-1] == {"closed": 4401, "reason": "account disabled"}
+                assert [m["status"] for m in received[:-1]] in ([], ["away"])  # only its own status first
     finally:
         get_settings().ws_recheck_seconds = 30
 

@@ -35,6 +35,8 @@ class Hub:
     def __init__(self) -> None:
         self.agents: dict[str, set[WebSocket]] = defaultdict(set)
         self.supervisors: set[WebSocket] = set()
+        # True once Valkey has confirmed the subscription: events published before then never arrive.
+        self.listening = False
 
     def add(self, principal: StaffPrincipal, ws: WebSocket) -> None:
         self.agents[str(principal.id)].add(ws)
@@ -61,11 +63,15 @@ class Hub:
                 async with client.pubsub() as pubsub:
                     await pubsub.subscribe(presence.CHANNEL)
                     async for item in pubsub.listen():
-                        if item.get("type") == "message":
+                        if item.get("type") == "subscribe":
+                            self.listening = True
+                        elif item.get("type") == "message":
                             await self.deliver(json.loads(item["data"]))
             except asyncio.CancelledError:
+                self.listening = False
                 raise
             except Exception:  # noqa: BLE001
+                self.listening = False
                 log.warning("lost the Valkey subscription; retrying in 2 seconds")
                 await asyncio.sleep(2)
 
